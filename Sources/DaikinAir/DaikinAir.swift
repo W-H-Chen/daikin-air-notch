@@ -4,6 +4,7 @@ import QuartzCore
 import Charts
 import Foundation
 import CoreFoundation
+import ServiceManagement
 
 import Combine
 
@@ -60,6 +61,51 @@ enum ConnectionChannel: Equatable {
         case .offline: return "离线"
         }
     }
+
+    var statusTitle: String {
+        switch self {
+        case .lan: return "局域网"
+        case .mqtt: return "Cloud"
+        case .offline: return "离线"
+        }
+    }
+
+    var autoSourceTitle: String {
+        switch self {
+        case .lan: return "局域网"
+        case .mqtt: return "IoTCloud"
+        case .offline: return "离线"
+        }
+    }
+}
+
+struct LANEndpoint: Identifiable, Codable, Equatable, Hashable {
+    let id: String
+    var urlString: String
+    var deviceID: String?
+
+    init(urlString: String, deviceID: String? = nil) {
+        self.id = urlString
+        self.urlString = urlString
+        self.deviceID = deviceID
+    }
+
+    var url: URL? {
+        server(urlString)
+    }
+
+    var displayAddress: String {
+        if urlString.hasPrefix("http://") {
+            return String(urlString.dropFirst("http://".count))
+        }
+        return urlString
+    }
+}
+
+enum DataSourceChoice: Equatable, Hashable, Codable {
+    case auto
+    case lan(String)
+    case cloud(String)
 }
 
 enum PopoverBackgroundStyle: String, CaseIterable, Identifiable {
@@ -76,7 +122,7 @@ enum PopoverBackgroundStyle: String, CaseIterable, Identifiable {
 }
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case connection, appearance, other
+    case connection, appearance, other, about
 
     var id: Self { self }
     var title: String {
@@ -84,6 +130,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .connection: return "连接"
         case .appearance: return "外观"
         case .other: return "其他"
+        case .about: return "关于"
         }
     }
 }
@@ -269,16 +316,35 @@ struct DeviceDisplay {
 }
 
 @MainActor final class Meter: ObservableObject {
-    private static let localID = "local"
-    @Published var address = UserDefaults.standard.string(forKey: "sensorURL") ?? ""
+    private static let lanEndpointsKey = "lanEndpoints"
+    private static let dataSourceKey = "dataSourceChoice"
+    private static let lastCloudUsernameKey = "lastCloudUsername"
+    private static let fallbackDefaultUsername = "W-H-Chen"
+
+    @Published private(set) var lanEntries: [LANEndpoint] = []
+    @Published private(set) var lanOnline: [String: Bool] = [:]
+    @Published private(set) var cloudAccounts: [CloudAccount] = []
+    @Published private(set) var cloudOnline: [String: Bool] = [:]
+    @Published private(set) var dataSource: DataSourceChoice = .auto
+
+    @Published var isAddingLAN = false
+    @Published var lanDraftAddress = ""
+    @Published var lanAddingBusy = false
+    @Published var lanError = ""
+
+    @Published var isAddingCloud = false
+    @Published var cloudDraftNode: CloudNode = .china
+    @Published var cloudDraftUsername = ""
+    @Published var cloudUsingDefaultUsername = true
+    @Published var cloudDraftPassword = ""
+    @Published var cloudAddingBusy = false
+    @Published var cloudError = ""
+    @Published private(set) var defaultCloudUsername: String = Meter.fallbackDefaultUsername
+
     @Published private(set) var devices: [String: DeviceDisplay] = [:]
     @Published private(set) var preferred = UserDefaults.standard.string(forKey: "selectedSensor")
     @Published var editing = false
-    @Published var draft = ""
-    @Published var error = ""
     @Published var busy = false
-    @Published var cloud = CloudSettings.saved
-    @Published var cloudPassword = ""
     @Published private(set) var cloudStatus = ""
     @Published private(set) var refreshInterval = 30
     @Published var customRefreshMode = UserDefaults.standard.bool(forKey: "customRefreshMode") {
@@ -358,6 +424,34 @@ struct DeviceDisplay {
     }
     @Published var refractionRetryToken = 0
     @Published private(set) var refractionPermission = CGPreflightScreenCaptureAccess()
+    @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published private(set) var launchAtLoginRequiresApproval = SMAppService.mainApp.status == .requiresApproval
+    @Published private(set) var launchAtLoginError = ""
+    @Published var hideStarBanner = UserDefaults.standard.bool(forKey: "hideStarBanner") {
+        didSet { UserDefaults.standard.set(hideStarBanner, forKey: "hideStarBanner") }
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        let status = SMAppService.mainApp.status
+        launchAtLogin = (status == .enabled)
+        launchAtLoginRequiresApproval = (status == .requiresApproval)
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginError = ""
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            launchAtLoginError = enabled
+                ? "开启开机自启失败，请确认应用位于「应用程序」文件夹中"
+                : "关闭开机自启失败"
+        }
+        refreshLaunchAtLoginStatus()
+    }
 
     func enableNotchRefraction() {
         if #available(macOS 14, *) {
@@ -394,22 +488,86 @@ struct DeviceDisplay {
     private var pointsCache: [PointsCacheKey: PointsCacheEntry] = [:]
     private var configurationVersion = 0
     private var ticker: Timer?
-    private var localDevice = deviceID(UserDefaults.standard.string(forKey: "localSensorID")
-                                       ?? UserDefaults.standard.string(forKey: "cloudDeviceID"))
+
+    var hasAnyDataSource: Bool {
+        !lanEntries.isEmpty || !cloudAccounts.isEmpty
+    }
+
+    var activeLANURL: URL? {
+        switch dataSource {
+        case .lan(let id):
+            return lanEntries.first(where: { $0.id == id })?.url
+        case .cloud:
+            return nil
+        case .auto:
+            let sel = selection
+            if let matched = lanEntries.first(where: {
+                $0.deviceID == sel || ("lan:" + $0.urlString) == sel
+            }) {
+                return matched.url
+            }
+            return lanEntries.first?.url
+        }
+    }
+
+    var activeCloudWebURL: URL {
+        switch dataSource {
+        case .cloud(let id):
+            if let acc = cloudAccounts.first(where: { $0.id == id }) {
+                return acc.node.webURL
+            }
+        case .auto, .lan:
+            if let first = cloudAccounts.first {
+                return first.node.webURL
+            }
+        }
+        return cloudDraftNode.webURL
+    }
+
+    var autoResolvedSourceLabel: String {
+        displayed.channel.autoSourceTitle
+    }
+
+    var dataSourceButtonTitle: String {
+        switch dataSource {
+        case .auto:
+            return "自动（\(autoResolvedSourceLabel)）"
+        case .lan(let id):
+            if let entry = lanEntries.first(where: { $0.id == id }) {
+                return "局域网 · \(entry.displayAddress)"
+            }
+            return "自动（\(autoResolvedSourceLabel)）"
+        case .cloud(let id):
+            if let account = cloudAccounts.first(where: { $0.id == id }) {
+                return "IoTCloud · \(cloudOptionLabel(for: account))"
+            }
+            return "自动（\(autoResolvedSourceLabel)）"
+        }
+    }
+
+    func cloudOptionLabel(for account: CloudAccount) -> String {
+        let sameNameCount = cloudAccounts.filter { $0.username == account.username }.count
+        if sameNameCount > 1 {
+            return "\(account.username)（\(account.node.badgeTitle)）"
+        }
+        return account.username
+    }
 
     var deviceIDs: [String] {
-        devices.keys.sorted {
-            if $0 == Self.localID { return $1 != Self.localID }
-            return $1 != Self.localID && $0 < $1
+        devices.keys.sorted { lhs, rhs in
+            let lhsLan = devices[lhs]?.channel == .lan
+            let rhsLan = devices[rhs]?.channel == .lan
+            if lhsLan != rhsLan { return lhsLan }
+            return lhs < rhs
         }
     }
 
     var selection: String {
         if let preferred, devices[preferred] != nil { return preferred }
-        if let localDevice, devices[localDevice]?.stale == false { return localDevice }
-        if devices[Self.localID]?.stale == false { return Self.localID }
+        if let freshLan = deviceIDs.first(where: { devices[$0]?.channel == .lan && devices[$0]?.stale == false }) {
+            return freshLan
+        }
         return deviceIDs.first { devices[$0]?.stale == false }
-            ?? deviceIDs.first { $0 != Self.localID }
             ?? deviceIDs.first ?? ""
     }
 
@@ -418,7 +576,32 @@ struct DeviceDisplay {
     }
 
     init() {
-        let saved = UserDefaults.standard.integer(forKey: "refreshInterval")
+        let defaults = UserDefaults.standard
+        let savedUsername = (defaults.string(forKey: Self.lastCloudUsernameKey)
+            ?? defaults.string(forKey: "cloudUsername") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        defaultCloudUsername = savedUsername.isEmpty ? Self.fallbackDefaultUsername : savedUsername
+
+        if let data = defaults.data(forKey: Self.lanEndpointsKey),
+           let decoded = try? JSONDecoder().decode([LANEndpoint].self, from: data) {
+            lanEntries = decoded
+        } else if let legacy = defaults.string(forKey: "sensorURL"),
+                  let url = server(legacy) {
+            let legacyID = deviceID(defaults.string(forKey: "localSensorID")
+                                    ?? defaults.string(forKey: "cloudDeviceID"))
+            lanEntries = [LANEndpoint(urlString: url.absoluteString, deviceID: legacyID)]
+            persistLANEntries()
+        }
+
+        cloudAccounts = CloudSessionStore.initialAccounts
+
+        if let dsData = defaults.data(forKey: Self.dataSourceKey),
+           let decodedDS = try? JSONDecoder().decode(DataSourceChoice.self, from: dsData) {
+            dataSource = decodedDS
+        }
+        validateDataSource()
+
+        let saved = defaults.integer(forKey: "refreshInterval")
         if customRefreshMode {
             let val = max(1, Int(customRefreshText) ?? 15)
             refreshInterval = min(30 * 86400, val * customRefreshUnit.multiplier)
@@ -431,6 +614,52 @@ struct DeviceDisplay {
             refreshInterval = saved
         }
         scheduleRefresh()
+        Task { await refresh() }
+    }
+
+    private func persistLANEntries() {
+        let defaults = UserDefaults.standard
+        if let data = try? JSONEncoder().encode(lanEntries) {
+            defaults.set(data, forKey: Self.lanEndpointsKey)
+        }
+        if let first = lanEntries.first {
+            defaults.set(first.urlString, forKey: "sensorURL")
+        } else {
+            defaults.removeObject(forKey: "sensorURL")
+        }
+    }
+
+    private func persistDataSource() {
+        if let data = try? JSONEncoder().encode(dataSource) {
+            UserDefaults.standard.set(data, forKey: Self.dataSourceKey)
+        }
+    }
+
+    private func validateDataSource() {
+        switch dataSource {
+        case .auto:
+            break
+        case .lan(let id):
+            if !lanEntries.contains(where: { $0.id == id }) {
+                dataSource = .auto
+                persistDataSource()
+            }
+        case .cloud(let id):
+            if !cloudAccounts.contains(where: { $0.id == id }) {
+                dataSource = .auto
+                persistDataSource()
+            }
+        }
+    }
+
+    func selectDataSource(_ choice: DataSourceChoice) {
+        guard hasAnyDataSource else { return }
+        guard choice != dataSource else { return }
+        dataSource = choice
+        persistDataSource()
+        configurationVersion += 1
+        devices = [:]
+        cloudStatus = ""
         Task { await refresh() }
     }
 
@@ -478,11 +707,13 @@ struct DeviceDisplay {
         guard value != editing else { return }
         if value {
             HoverChartController.shared.hideImmediately()
-            draft = address
-            cloud = .saved
-            cloudPassword = ""
-            error = ""
+            lanError = ""
+            cloudError = ""
+            launchAtLoginError = ""
             checkNotchRefractionPermission()
+            refreshLaunchAtLoginStatus()
+        } else {
+            cloudDraftPassword = ""
         }
         if animated {
             withAnimation(.easeInOut(duration: 0.20)) {
@@ -499,49 +730,167 @@ struct DeviceDisplay {
         UserDefaults.standard.set(preferred, forKey: "selectedSensor")
     }
 
-    func saveSettings() {
-        let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = server(input)
-        guard input.isEmpty || url != nil else { error = "请检查设备地址"; return }
-        let username = cloud.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard username.utf8.count <= 256, cloudPassword.utf8.count <= 1024 else {
-            error = "MQTT 用户名或密码过长"
-            return
+    func toggleAddingLAN() {
+        if isAddingLAN {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isAddingLAN = false
+            }
+            lanError = ""
+        } else {
+            lanDraftAddress = ""
+            lanError = ""
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isAddingLAN = true
+            }
         }
-        let previous = CloudSettings.saved
-        let settings = CloudSettings(username: username)
-        guard settings.save(password: cloudPassword) else {
-            error = "请输入 MQTT 密码"
-            return
-        }
-        configurationVersion += 1
-        let newAddress = url?.absoluteString ?? ""
-        let defaults = UserDefaults.standard
-        if address != newAddress {
-            localDevice = nil
-            defaults.removeObject(forKey: "localSensorID")
-            devices.removeValue(forKey: Self.localID)
-        }
-        defaults.removeObject(forKey: "cloudDeviceID")
-        if let localDevice { defaults.set(localDevice, forKey: "localSensorID") }
-        if previous != settings {
-            devices = devices.filter { $0.key == Self.localID }
-            preferred = nil
-            defaults.removeObject(forKey: "selectedSensor")
-        }
-        address = newAddress
-        defaults.set(address, forKey: "sensorURL")
-        cloudPassword = ""
-        editing = false
-        error = ""
-        cloudStatus = ""
-        Task { await refresh() }
     }
 
-    private func loadCloud(_ settings: CloudSettings) async throws -> [String: CloudDevice] {
-        guard !settings.username.isEmpty else { return [:] }
-        guard let password = settings.password() else { throw CloudFailure.credentials }
-        return try await cloudDevices(settings, password: password)
+    func submitLANAddress() {
+        guard !lanAddingBusy else { return }
+        let input = lanDraftAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty, let url = server(input) else {
+            lanError = "请检查设备地址"
+            return
+        }
+        let normalized = url.absoluteString
+        guard !lanEntries.contains(where: { $0.id == normalized }) else {
+            lanError = "该局域网地址已添加"
+            return
+        }
+        lanAddingBusy = true
+        lanError = ""
+        Task {
+            let snapshot = await fetch(url)
+            lanAddingBusy = false
+            guard let snapshot else {
+                lanError = "无法连接该局域网地址，请检查网络或地址"
+                return
+            }
+            let endpoint = LANEndpoint(urlString: normalized, deviceID: snapshot.deviceID)
+            lanEntries.append(endpoint)
+            lanOnline[endpoint.id] = true
+            persistLANEntries()
+            lanDraftAddress = ""
+            lanError = ""
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isAddingLAN = false
+            }
+            configurationVersion += 1
+            await refresh(prefetchedLAN: [endpoint.id: snapshot])
+        }
+    }
+
+    func removeLANEndpoint(_ id: String) {
+        lanEntries.removeAll { $0.id == id }
+        lanOnline.removeValue(forKey: id)
+        persistLANEntries()
+        if dataSource == .lan(id) {
+            dataSource = .auto
+            persistDataSource()
+        }
+        configurationVersion += 1
+        if !hasAnyDataSource {
+            devices = [:]
+            preferred = nil
+            UserDefaults.standard.removeObject(forKey: "selectedSensor")
+            cloudStatus = ""
+        } else {
+            devices = [:]
+            Task { await refresh() }
+        }
+    }
+
+    func toggleAddingCloud() {
+        if isAddingCloud {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isAddingCloud = false
+            }
+            cloudDraftPassword = ""
+            cloudError = ""
+        } else {
+            cloudDraftUsername = ""
+            cloudUsingDefaultUsername = true
+            cloudDraftPassword = ""
+            cloudError = ""
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isAddingCloud = true
+            }
+        }
+    }
+
+    func submitCloudAccount() {
+        guard !cloudAddingBusy else { return }
+        let rawUsername = (cloudUsingDefaultUsername && cloudDraftUsername.isEmpty)
+            ? defaultCloudUsername
+            : cloudDraftUsername
+        let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !username.isEmpty else {
+            cloudError = "请输入 MQTT 用户名"
+            return
+        }
+        guard !cloudDraftPassword.isEmpty else {
+            cloudError = "请输入 MQTT 密码"
+            return
+        }
+        guard username.utf8.count <= 256, cloudDraftPassword.utf8.count <= 1024 else {
+            cloudError = "MQTT 用户名或密码过长"
+            return
+        }
+        let account = CloudAccount(username: username, node: cloudDraftNode)
+        guard !cloudAccounts.contains(where: { $0.id == account.id }) else {
+            cloudError = "该节点下已添加此账号"
+            return
+        }
+        let password = cloudDraftPassword
+        cloudAddingBusy = true
+        cloudError = ""
+        Task {
+            do {
+                let discovered = try await cloudDevices(account, password: password)
+                cloudAddingBusy = false
+                CloudSessionStore.setPassword(password, for: account.id)
+                cloudAccounts.append(account)
+                cloudOnline[account.id] = true
+                defaultCloudUsername = account.username
+                UserDefaults.standard.set(account.username, forKey: Self.lastCloudUsernameKey)
+                UserDefaults.standard.set(account.username, forKey: "cloudUsername")
+                cloudDraftUsername = ""
+                cloudDraftPassword = ""
+                cloudUsingDefaultUsername = true
+                cloudError = ""
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isAddingCloud = false
+                }
+                configurationVersion += 1
+                await refresh(prefetchedCloud: [account.id: discovered])
+            } catch let failure as CloudFailure {
+                cloudAddingBusy = false
+                cloudError = failure.label
+            } catch {
+                cloudAddingBusy = false
+                cloudError = "IoTCloud · 连接失败"
+            }
+        }
+    }
+
+    func removeCloudAccount(_ id: String) {
+        cloudAccounts.removeAll { $0.id == id }
+        CloudSessionStore.removePassword(for: id)
+        cloudOnline.removeValue(forKey: id)
+        if dataSource == .cloud(id) {
+            dataSource = .auto
+            persistDataSource()
+        }
+        configurationVersion += 1
+        if !hasAnyDataSource {
+            devices = [:]
+            preferred = nil
+            UserDefaults.standard.removeObject(forKey: "selectedSensor")
+            cloudStatus = ""
+        } else {
+            devices = [:]
+            Task { await refresh() }
+        }
     }
 
     var currentHistoryKey: String {
@@ -549,7 +898,7 @@ struct DeviceDisplay {
     }
 
     private func historyKey(_ id: String) -> String {
-        id == Self.localID ? "lan:" + address : id
+        id
     }
 
     func points(for target: MetricDetailTarget, range: HistoryRange) -> [HistoryPoint] {
@@ -609,72 +958,223 @@ struct DeviceDisplay {
         }
     }
 
-    func refresh() async {
+    func refresh(
+        prefetchedLAN: [String: LocalSnapshot] = [:],
+        prefetchedCloud: [String: [String: CloudDevice]] = [:]
+    ) async {
         guard !busy else { return }
+        validateDataSource()
+        guard hasAnyDataSource else {
+            devices = [:]
+            cloudStatus = ""
+            return
+        }
         let version = configurationVersion
-        let settings = CloudSettings.saved
-        let url = server(address)
-        busy = true
-        async let remote = loadCloud(settings)
-        let local = if let url { await fetch(url) } else { nil as LocalSnapshot? }
-        var cloudList: [String: CloudDevice] = [:]
-        var cloudError: String?
-        do {
-            cloudList = try await remote
-        } catch let error as CloudFailure {
-            cloudError = error.label
-        } catch {
-            cloudError = "IoTCloud · 连接失败"
-        }
-        busy = false
-        guard version == configurationVersion else { await refresh(); return }
+        let activeMode = dataSource
 
-        if let identity = local?.deviceID {
-            localDevice = identity
-            UserDefaults.standard.set(identity, forKey: "localSensorID")
+        let targetLANs: [LANEndpoint]
+        let targetClouds: [CloudAccount]
+        switch activeMode {
+        case .auto:
+            targetLANs = lanEntries
+            targetClouds = cloudAccounts
+        case .lan(let id):
+            targetLANs = lanEntries.filter { $0.id == id }
+            targetClouds = []
+        case .cloud(let id):
+            targetLANs = []
+            targetClouds = cloudAccounts.filter { $0.id == id }
         }
-        let localKey = localDevice ?? Self.localID
-        let hasLocalReadings = local?.readings.contains { $0.number != nil } == true
+
+        let cloudCreds: [(CloudAccount, String?)] = targetClouds.map {
+            ($0, CloudSessionStore.password(for: $0.id))
+        }
+
+        busy = true
+
+        async let lanResultsTask: [String: LocalSnapshot?] = {
+            await withTaskGroup(of: (String, LocalSnapshot?).self) { group in
+                for endpoint in targetLANs {
+                    if let cached = prefetchedLAN[endpoint.id] {
+                        group.addTask { (endpoint.id, cached) }
+                    } else if let url = endpoint.url {
+                        group.addTask { (endpoint.id, await fetch(url)) }
+                    } else {
+                        group.addTask { (endpoint.id, nil) }
+                    }
+                }
+                var results: [String: LocalSnapshot?] = [:]
+                for await (id, snap) in group {
+                    results[id] = snap
+                }
+                return results
+            }
+        }()
+
+        async let cloudResultsTask: [String: Result<[String: CloudDevice], Error>] = {
+            await withTaskGroup(of: (String, Result<[String: CloudDevice], Error>).self) { group in
+                for (account, password) in cloudCreds {
+                    if let cached = prefetchedCloud[account.id] {
+                        group.addTask { (account.id, .success(cached)) }
+                    } else if let password, !password.isEmpty {
+                        group.addTask {
+                            do {
+                                return (account.id, .success(try await cloudDevices(account, password: password)))
+                            } catch {
+                                return (account.id, .failure(error))
+                            }
+                        }
+                    } else {
+                        group.addTask { (account.id, .failure(CloudFailure.credentials)) }
+                    }
+                }
+                var results: [String: Result<[String: CloudDevice], Error>] = [:]
+                for await (id, res) in group {
+                    results[id] = res
+                }
+                return results
+            }
+        }()
+
+        let lanResults = await lanResultsTask
+        let cloudResults = await cloudResultsTask
+        busy = false
+
+        guard version == configurationVersion else {
+            await refresh()
+            return
+        }
+
+        var lanChanged = false
+        for idx in lanEntries.indices {
+            let epID = lanEntries[idx].id
+            if let snapOptional = lanResults[epID] {
+                if let snap = snapOptional {
+                    lanOnline[epID] = true
+                    if let identity = snap.deviceID, lanEntries[idx].deviceID != identity {
+                        lanEntries[idx].deviceID = identity
+                        lanChanged = true
+                    }
+                } else {
+                    lanOnline[epID] = false
+                }
+            }
+        }
+        if lanChanged {
+            persistLANEntries()
+        }
+
+        var combinedCloud: [String: CloudDevice] = [:]
+        var cloudErrors: [String] = []
+        var anyCloudSucceeded = false
+        for account in targetClouds {
+            guard let result = cloudResults[account.id] else { continue }
+            switch result {
+            case .success(let list):
+                anyCloudSucceeded = true
+                cloudOnline[account.id] = true
+                for (devID, dev) in list {
+                    if let existing = combinedCloud[devID] {
+                        if !existing.fresh && dev.fresh {
+                            combinedCloud[devID] = dev
+                        }
+                    } else {
+                        combinedCloud[devID] = dev
+                    }
+                }
+            case .failure(let err):
+                cloudOnline[account.id] = false
+                let label = (err as? CloudFailure)?.label ?? "IoTCloud · 连接失败"
+                cloudErrors.append(label)
+            }
+        }
+
+        let cloudError = (!anyCloudSucceeded && !cloudErrors.isEmpty) ? cloudErrors.first : nil
+
+        // Identify which device keys have fresh LAN readings
+        var lanByKey: [String: (endpoint: LANEndpoint, snapshot: LocalSnapshot?)] = [:]
+        var freshLANKeys = Set<String>()
+        for endpoint in targetLANs {
+            let currentEndpoint = lanEntries.first(where: { $0.id == endpoint.id }) ?? endpoint
+            let snap = lanResults[endpoint.id] ?? nil
+            let key = currentEndpoint.deviceID ?? ("lan:" + currentEndpoint.urlString)
+            let hasReadings = snap?.readings.contains { $0.number != nil } == true
+            if hasReadings { freshLANKeys.insert(key) }
+            if lanByKey[key] == nil || hasReadings {
+                lanByKey[key] = (currentEndpoint, snap)
+            }
+        }
+
         var recorded: [String: [Reading]] = [:]
         let sampleTime = Date()
-        var updated = cloudError == nil ? [:] : devices
-        let nameCounts = Dictionary(grouping: cloudList.values, by: \.name).mapValues(\.count)
-        for (id, cloud) in cloudList {
+        var updated: [String: DeviceDisplay] = (cloudError == nil) ? [:] : devices
+
+        let nameCounts = Dictionary(grouping: combinedCloud.values, by: \.name).mapValues(\.count)
+        for (id, cloud) in combinedCloud {
             let suffix = " · " + id.suffix(6).uppercased()
             let name = cloud.name.isEmpty ? "DAIKIN" + suffix
                 : cloud.name + (nameCounts[cloud.name, default: 0] > 1 ? suffix : "")
             var display = devices[id] ?? DeviceDisplay(name: name)
             display.name = name
-            if id != localKey || !hasLocalReadings {
+            if !freshLANKeys.contains(id) {
                 if cloud.fresh, let readings = cloud.readings { recorded[historyKey(id)] = readings }
-                display.update(cloud.readings, source: "IoTCloud", fresh: cloud.fresh,
-                               unavailable: cloud.subscriptionDenied ? "IoTCloud · 无权订阅读数"
-                                   : cloud.online == false ? "IoTCloud · 设备离线" : "IoTCloud · 暂无新读数", interval: refreshInterval, now: sampleTime)
+                display.update(
+                    cloud.readings,
+                    source: "IoTCloud",
+                    fresh: cloud.fresh,
+                    unavailable: cloud.subscriptionDenied ? "IoTCloud · 无权订阅读数"
+                        : cloud.online == false ? "IoTCloud · 设备离线" : "IoTCloud · 暂无新读数",
+                    interval: refreshInterval,
+                    now: sampleTime
+                )
             }
             updated[id] = display
         }
+
         if let cloudError {
-            for id in updated.keys where id != localKey {
-                updated[id]?.update(nil, source: "IoTCloud", fresh: false, unavailable: cloudError, interval: refreshInterval, now: sampleTime)
+            for id in updated.keys where !freshLANKeys.contains(id) && lanByKey[id] == nil {
+                updated[id]?.update(nil, source: "IoTCloud", fresh: false, unavailable: cloudError,
+                                    interval: refreshInterval, now: sampleTime)
             }
         }
-        if url != nil, hasLocalReadings || updated[localKey] == nil || cloudError != nil {
-            let name = localKey == Self.localID ? "局域网传感器" : "DAIKIN · " + localKey.suffix(6).uppercased()
-            var display = updated[localKey] ?? devices[localKey] ?? DeviceDisplay(name: name)
-            display.update(local?.readings, source: "局域网", fresh: local != nil,
-                           unavailable: "局域网 · 无法连接", interval: refreshInterval, now: sampleTime)
-            if localKey != Self.localID || local != nil || settings.username.isEmpty || devices[localKey] != nil {
-                updated[localKey] = display
+
+        for (key, pair) in lanByKey {
+            let endpoint = pair.endpoint
+            let snap = pair.snapshot
+            let hasReadings = snap?.readings.contains { $0.number != nil } == true
+            let alreadyFreshFromCloud = updated[key]?.stale == false
+            if hasReadings || !alreadyFreshFromCloud {
+                let fallbackName = key.hasPrefix("lan:")
+                    ? "局域网 · " + endpoint.displayAddress
+                    : "DAIKIN · " + key.suffix(6).uppercased()
+                var display = updated[key] ?? devices[key] ?? DeviceDisplay(name: fallbackName)
+                display.update(
+                    snap?.readings,
+                    source: "局域网",
+                    fresh: snap != nil,
+                    unavailable: "局域网 · 无法连接",
+                    interval: refreshInterval,
+                    now: sampleTime
+                )
+                updated[key] = display
+            }
+            if let snap, hasReadings {
+                recorded[historyKey(key)] = snap.readings
             }
         }
-        if let local, hasLocalReadings { recorded[historyKey(localKey)] = local.readings }
+
         if !recorded.isEmpty {
             historyStore?.record(recorded, at: sampleTime)
             historyRevision += 1
         }
+
         devices = updated
-        if local?.deviceID != nil && preferred == Self.localID { select(localKey) }
-        cloudStatus = cloudError ?? (!settings.username.isEmpty && cloudList.isEmpty ? "IoTCloud · 未发现大金设备" : "")
+        if let firstLAN = targetLANs.first,
+           let resolvedID = lanEntries.first(where: { $0.id == firstLAN.id })?.deviceID,
+           preferred == "lan:" + firstLAN.urlString {
+            select(resolvedID)
+        }
+        cloudStatus = cloudError ?? (!targetClouds.isEmpty && combinedCloud.isEmpty ? "IoTCloud · 未发现大金设备" : "")
     }
 }
 
@@ -1072,6 +1572,7 @@ struct LiquidGlassMenuDropdown<MenuItems: View>: View {
     var statusDotColor: Color? = nil
     var fontSize: CGFloat = 12
     var minWidth: CGFloat? = nil
+    var maxWidth: CGFloat? = nil
     var horizontalPadding: CGFloat = 9
     var verticalPadding: CGFloat = 3.5
     @ViewBuilder let menuItems: () -> MenuItems
@@ -1097,7 +1598,7 @@ struct LiquidGlassMenuDropdown<MenuItems: View>: View {
             }
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
-            .frame(minWidth: minWidth, alignment: .leading)
+            .frame(minWidth: minWidth, maxWidth: maxWidth, alignment: .leading)
         }
         .menuIndicator(.hidden)
 
@@ -1106,18 +1607,18 @@ struct LiquidGlassMenuDropdown<MenuItems: View>: View {
                 .menuStyle(.button)
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize(horizontal: maxWidth == nil, vertical: false)
         } else if #available(macOS 14.0, *) {
             menuView
                 .menuStyle(.button)
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize(horizontal: maxWidth == nil, vertical: false)
         } else {
             menuView
                 .menuStyle(.button)
                 .buttonStyle(.bordered)
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize(horizontal: maxWidth == nil, vertical: false)
         }
     }
 }
@@ -1143,8 +1644,6 @@ private struct ModeGlassSwitcher: View {
         .frame(width: 162, height: 28)
     }
 }
-
-private let iotCloudWebURL = URL(string: "https://mqtt.fjrcn.cn/")!
 
 @MainActor
 private final class HoverFlagModel: ObservableObject {
@@ -1301,6 +1800,7 @@ private struct SubtleExternalLinkButton: View {
 
 private struct IoTCloudStatusRow: View {
     let statusText: String
+    var url: URL = CloudNode.china.webURL
     @StateObject private var hoverState = HoverFlagModel()
 
     private var suffixText: String {
@@ -1313,7 +1813,7 @@ private struct IoTCloudStatusRow: View {
     var body: some View {
         HStack(spacing: 0) {
             Button {
-                NSWorkspace.shared.open(iotCloudWebURL)
+                NSWorkspace.shared.open(url)
             } label: {
                 HStack(spacing: 2.5) {
                     Text("IoTCloud")
@@ -1329,7 +1829,7 @@ private struct IoTCloudStatusRow: View {
                     hoverState.hovering = hovering
                 }
             }
-            .help("打开 IoTCloud 网页 (https://mqtt.fjrcn.cn)")
+            .help("打开 IoTCloud 网页 (\(url.absoluteString))")
 
             if !suffixText.isEmpty {
                 Text(suffixText)
@@ -1431,29 +1931,240 @@ private struct SensorGlassSelector: View {
 
 private struct AdaptivePrimaryButton: View {
     let title: String
+    var loading = false
+    var compact = false
     let action: () -> Void
 
     var body: some View {
+        let content = HStack(spacing: 5) {
+            if loading {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.75)
+                    .frame(width: 12, height: 12)
+            }
+            Text(title)
+                .font(compact ? .system(size: 12, weight: .medium) : .system(size: 13, weight: .medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, compact ? 5 : 6)
+        .padding(.vertical, compact ? 1.5 : 2)
+
         if #available(macOS 26.0, *) {
-            Button(action: action) {
-                Text(title)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-            }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            Button(action: action) { content }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .disabled(loading)
         } else if #available(macOS 14.0, *) {
-            Button(action: action) {
-                Text(title)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            Button(action: action) { content }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .disabled(loading)
         } else {
-            Button(title, action: action)
+            Button(action: action) { content }
                 .buttonStyle(.borderedProminent)
                 .clipShape(Capsule())
+                .disabled(loading)
+        }
+    }
+}
+
+private struct AdaptiveCompactActionButton: View {
+    let title: String
+    var disabled = false
+    let action: () -> Void
+
+    var body: some View {
+        let content = Text(title)
+            .font(.system(size: 11.5, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+
+        if #available(macOS 26.0, *) {
+            Button(action: action) { content }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .disabled(disabled)
+        } else if #available(macOS 14.0, *) {
+            Button(action: action) { content }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .disabled(disabled)
+        } else {
+            Button(action: action) { content }
+                .buttonStyle(.bordered)
+                .clipShape(Capsule())
+                .disabled(disabled)
+        }
+    }
+}
+
+private struct AboutOutlineButton: View {
+    let symbol: String
+    let title: String
+    let action: () -> Void
+    @StateObject private var hoverState = HoverFlagModel()
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary.opacity(hoverState.hovering ? 1.0 : 0.86))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        hoverState.hovering
+                            ? Color.primary.opacity(0.08)
+                            : Color(nsColor: .controlBackgroundColor).opacity(0.75)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(hoverState.hovering ? 0.22 : 0.14), lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                hoverState.hovering = hovering
+            }
+        }
+    }
+}
+
+private struct ConnectionEntryPill: View {
+    let title: String
+    var badge: String? = nil
+    let online: Bool
+    let onDelete: () -> Void
+    @StateObject private var deleteHover = HoverFlagModel()
+
+    private var dotColor: Color {
+        online
+            ? Color(red: 0.22, green: 0.78, blue: 0.45)
+            : Color(red: 0.92, green: 0.34, blue: 0.33)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            if let badge, !badge.isEmpty {
+                Text(badge)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+
+            Spacer(minLength: 6)
+
+            Button(action: onDelete) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(deleteHover.hovering ? Color.primary : Color.secondary)
+                    .frame(width: 18, height: 18)
+                    .background(
+                        Circle()
+                            .fill(Color.primary.opacity(deleteHover.hovering ? 0.12 : 0.0))
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    deleteHover.hovering = hovering
+                }
+            }
+            .help("删除")
+        }
+        .padding(.leading, 11)
+        .padding(.trailing, 7)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.075), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+        )
+    }
+}
+
+@MainActor
+private final class FocusClearGuard: ObservableObject {
+    var allowFocusClear = false
+}
+
+private struct CloudUsernameField: View {
+    let defaultUsername: String
+    @Binding var text: String
+    @Binding var usingDefault: Bool
+    var disabled: Bool = false
+    @FocusState private var isFocused: Bool
+    @StateObject private var focusGuard = FocusClearGuard()
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            TextField("", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .disabled(disabled)
+                .focused($isFocused)
+
+            if usingDefault && text.isEmpty {
+                Text(defaultUsername)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary.opacity(0.72))
+                    .lineLimit(1)
+                    .padding(.leading, 8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                if usingDefault {
+                    usingDefault = false
+                }
+            }
+        )
+        .onAppear {
+            focusGuard.allowFocusClear = false
+            if usingDefault && isFocused {
+                isFocused = false
+            }
+            DispatchQueue.main.async { [focusGuard] in
+                focusGuard.allowFocusClear = true
+            }
+        }
+        .onChange(of: isFocused) { focused in
+            if focused && usingDefault {
+                if focusGuard.allowFocusClear {
+                    usingDefault = false
+                } else {
+                    isFocused = false
+                }
+            }
+        }
+        .onChange(of: text) { newValue in
+            if !newValue.isEmpty && usingDefault {
+                usingDefault = false
+            }
         }
     }
 }
@@ -1585,7 +2296,7 @@ private struct SettingsCategorySelector: View {
             }
             .frame(width: 72, alignment: .leading)
         } else {
-            HStack(spacing: 26) {
+            HStack(spacing: 22) {
                 Spacer(minLength: 0)
                 ForEach(SettingsCategory.allCases) { category in
                     SettingsCategoryItemButton(
@@ -1729,8 +2440,8 @@ struct Panel: View {
                     VStack(alignment: .leading, spacing: 4) {
                         let cloudLine = (!meter.cloudStatus.isEmpty && meter.cloudStatus != display.detail)
                             ? meter.cloudStatus : ""
-                        IoTCloudStatusRow(statusText: cloudLine)
-                        if let url = server(meter.address) {
+                        IoTCloudStatusRow(statusText: cloudLine, url: meter.activeCloudWebURL)
+                        if let url = meter.activeLANURL {
                             SubtleExternalLinkButton(title: "设备网页", url: url)
                                 .padding(.leading, -6)
                         }
@@ -1745,7 +2456,7 @@ struct Panel: View {
                 if !meter.editing {
                     VStack(alignment: .leading, spacing: 4) {
                         if !meter.cloudStatus.isEmpty && meter.cloudStatus != display.detail {
-                            IoTCloudStatusRow(statusText: meter.cloudStatus)
+                            IoTCloudStatusRow(statusText: meter.cloudStatus, url: meter.activeCloudWebURL)
                         }
                         HStack(alignment: .center) {
                             Text(display.detail)
@@ -1753,7 +2464,7 @@ struct Panel: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 6)
-                            if let url = server(meter.address) {
+                            if let url = meter.activeLANURL {
                                 SubtleExternalLinkButton(title: "设备网页", url: url)
                                     .padding(.trailing, -6)
                             }
@@ -1851,43 +2562,256 @@ struct Panel: View {
             appearanceSettingsPane
         case .other:
             otherSettingsPane
+        case .about:
+            aboutSettingsPane
         }
     }
 
     private var connectionSettingsPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("局域网传感器（可选）")
-                    .font(.subheadline.weight(.semibold))
-                TextField("例如 192.168.1.35", text: $meter.draft)
-                    .textFieldStyle(.roundedBorder)
+        let channel = meter.displayed.channel
+        let statusColor = channel == .offline
+            ? Color(red: 0.92, green: 0.34, blue: 0.33)
+            : Color(red: 0.22, green: 0.78, blue: 0.45)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("当前连接状态")
+                        .font(.system(size: 13))
+                    Spacer(minLength: 8)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 7, height: 7)
+                        Text(channel.statusTitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(channel == .offline ? statusColor : .primary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3.5)
+                    .background(statusColor.opacity(0.12), in: Capsule())
+                }
+
+                HStack(spacing: 10) {
+                    Text("数据源")
+                        .font(.system(size: 13))
+                    Spacer(minLength: 8)
+                    LiquidGlassMenuDropdown(
+                        title: meter.dataSourceButtonTitle,
+                        fontSize: 12.5,
+                        minWidth: 136,
+                        maxWidth: expanded ? 280 : 210
+                    ) {
+                        if !meter.hasAnyDataSource {
+                            Button("请先添加 IoTCloud的MQTT 或 局域网地址") {}
+                                .disabled(true)
+                            Divider()
+                            Button("自动") {}
+                                .disabled(true)
+                            Button("局域网") {}
+                                .disabled(true)
+                            Button("IoTCloud") {}
+                                .disabled(true)
+                        } else {
+                            let autoTitle = "自动（\(meter.autoResolvedSourceLabel)）"
+                            Button {
+                                meter.selectDataSource(.auto)
+                            } label: {
+                                if meter.dataSource == .auto {
+                                    Label(autoTitle, systemImage: "checkmark")
+                                } else {
+                                    Text(autoTitle)
+                                }
+                            }
+
+                            Divider()
+
+                            if meter.lanEntries.isEmpty {
+                                Button("局域网") {}
+                                    .disabled(true)
+                            } else {
+                                ForEach(meter.lanEntries) { entry in
+                                    let label = "局域网 · \(entry.displayAddress)"
+                                    Button {
+                                        meter.selectDataSource(.lan(entry.id))
+                                    } label: {
+                                        if meter.dataSource == .lan(entry.id) {
+                                            Label(label, systemImage: "checkmark")
+                                        } else {
+                                            Text(label)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Divider()
+
+                            if meter.cloudAccounts.isEmpty {
+                                Button("IoTCloud") {}
+                                    .disabled(true)
+                            } else {
+                                ForEach(meter.cloudAccounts) { account in
+                                    let label = "IoTCloud · \(meter.cloudOptionLabel(for: account))"
+                                    Button {
+                                        meter.selectDataSource(.cloud(account.id))
+                                    } label: {
+                                        if meter.dataSource == .cloud(account.id) {
+                                            Label(label, systemImage: "checkmark")
+                                        } else {
+                                            Text(label)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Divider().opacity(0.45)
 
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 4) {
-                    SubtleExternalLinkButton(title: "IoTCloud", url: iotCloudWebURL)
+                HStack(alignment: .center, spacing: 8) {
+                    Text("局域网传感器")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 8)
+                    AdaptiveCompactActionButton(
+                        title: meter.isAddingLAN ? "取消" : "添加地址",
+                        disabled: meter.lanAddingBusy
+                    ) {
+                        meter.toggleAddingLAN()
+                    }
+                }
+
+                if !meter.lanEntries.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(meter.lanEntries) { entry in
+                            ConnectionEntryPill(
+                                title: entry.displayAddress,
+                                online: meter.lanOnline[entry.id] ?? true
+                            ) {
+                                meter.removeLANEndpoint(entry.id)
+                            }
+                        }
+                    }
+                }
+
+                if meter.isAddingLAN {
+                    HStack(spacing: 8) {
+                        TextField("例如 192.168.1.35", text: $meter.lanDraftAddress)
+                            .textFieldStyle(.roundedBorder)
+                            .disabled(meter.lanAddingBusy)
+                            .onSubmit {
+                                meter.submitLANAddress()
+                            }
+                        AdaptivePrimaryButton(
+                            title: "保存并刷新",
+                            loading: meter.lanAddingBusy,
+                            compact: true
+                        ) {
+                            meter.submitLANAddress()
+                        }
+                    }
+                    if !meter.lanError.isEmpty {
+                        Text(meter.lanError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+
+            Divider().opacity(0.45)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 4) {
+                    SubtleExternalLinkButton(title: "IoTCloud", url: meter.cloudDraftNode.webURL)
                         .font(.subheadline.weight(.semibold))
                         .padding(.leading, -6)
-                    Text("· 中国节点")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+
+                    Menu {
+                        ForEach(CloudNode.allCases) { node in
+                            Button {
+                                meter.cloudDraftNode = node
+                            } label: {
+                                if meter.cloudDraftNode == node {
+                                    Label(node.menuTitle, systemImage: "checkmark")
+                                } else {
+                                    Text(node.menuTitle)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("· \(meter.cloudDraftNode.shortTitle)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary.opacity(0.8))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Color.primary.opacity(0.05), in: Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(meter.cloudAddingBusy)
+
+                    Spacer(minLength: 6)
+
+                    AdaptiveCompactActionButton(
+                        title: meter.isAddingCloud ? "取消" : "添加MQTT",
+                        disabled: meter.cloudAddingBusy
+                    ) {
+                        meter.toggleAddingCloud()
+                    }
                 }
-                Text("自动发现账号下的大金设备。用户名留空可关闭。")
+
+                Text("自动发现账号下的大金设备。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("MQTT 用户名", text: $meter.cloud.username)
-                    .textFieldStyle(.roundedBorder)
-                SecureField("MQTT 密码（仅本次运行有效）", text: $meter.cloudPassword)
-                    .textFieldStyle(.roundedBorder)
-                if !meter.error.isEmpty {
-                    Text(meter.error).font(.caption).foregroundStyle(.red)
+
+                if !meter.cloudAccounts.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(meter.cloudAccounts) { account in
+                            ConnectionEntryPill(
+                                title: account.username,
+                                badge: account.node.badgeTitle,
+                                online: meter.cloudOnline[account.id] ?? true
+                            ) {
+                                meter.removeCloudAccount(account.id)
+                            }
+                        }
+                    }
                 }
-                AdaptivePrimaryButton(title: "保存并刷新") {
-                    meter.saveSettings()
+
+                if meter.isAddingCloud {
+                    CloudUsernameField(
+                        defaultUsername: meter.defaultCloudUsername,
+                        text: $meter.cloudDraftUsername,
+                        usingDefault: $meter.cloudUsingDefaultUsername,
+                        disabled: meter.cloudAddingBusy
+                    )
+                    SecureField("MQTT 密码（仅本次运行有效）", text: $meter.cloudDraftPassword)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(meter.cloudAddingBusy)
+                        .onSubmit {
+                            meter.submitCloudAccount()
+                        }
+                    if !meter.cloudError.isEmpty {
+                        Text(meter.cloudError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    AdaptivePrimaryButton(
+                        title: "保存并刷新",
+                        loading: meter.cloudAddingBusy
+                    ) {
+                        meter.submitCloudAccount()
+                    }
+                    .padding(.top, 2)
                 }
-                .padding(.top, 4)
             }
         }
     }
@@ -2003,11 +2927,47 @@ struct Panel: View {
         }
     }
 
+    private static let appVersion: String = {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.22"
+    }()
+    private static let githubRepoSlug = "W-H-Chen/daikin-air-notch"
+    private static let githubRepoURL = URL(string: "https://github.com/W-H-Chen/daikin-air-notch")!
+    private static let githubReleasesURL = URL(string: "https://github.com/W-H-Chen/daikin-air-notch/releases")!
+    private static let githubChangelogURL = URL(string: "https://github.com/W-H-Chen/daikin-air-notch/blob/main/CHANGELOG.md")!
+
     private var otherSettingsPane: some View {
         let currentRefreshTitle = meter.customRefreshMode
             ? "自定义"
             : refreshPresetLabel(meter.refreshInterval)
+        let launchAtLoginBinding = Binding(
+            get: { meter.launchAtLogin },
+            set: { meter.setLaunchAtLogin($0) }
+        )
         return VStack(alignment: .leading, spacing: 12) {
+            SettingsSwitchRow(title: "开机自启", isOn: launchAtLoginBinding)
+
+            if meter.launchAtLoginRequiresApproval {
+                HStack(spacing: 6) {
+                    Text("请在「系统设置 → 登录项」中允许 Skylight")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("打开设置") {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+            }
+
+            if !meter.launchAtLoginError.isEmpty {
+                Text(meter.launchAtLoginError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().opacity(0.45)
+
             HStack(spacing: 10) {
                 Text("读取时间")
                     .font(.system(size: 13))
@@ -2071,6 +3031,154 @@ struct Panel: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var aboutSettingsPane: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(spacing: 0) {
+            // Top header: icon + name + version + check updates
+            HStack(alignment: .center, spacing: 11) {
+                Group {
+                    if let nsImage = meter.appIcon.image {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                    } else {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.2))
+                    }
+                }
+                .frame(width: expanded ? 40 : 34, height: expanded ? 40 : 34)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Skylight")
+                        .font(.system(size: expanded ? 15 : 14, weight: .semibold))
+                    Text("版本 v\(Self.appVersion)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
+                Spacer(minLength: 8)
+
+                AboutOutlineButton(symbol: "arrow.clockwise", title: "检查更新") {
+                    NSWorkspace.shared.open(Self.githubReleasesURL)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+
+            Divider().opacity(0.45)
+
+            // Repository row
+            HStack(spacing: 8) {
+                Text("GitHub 仓库")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                SubtleExternalLinkButton(
+                    title: Self.githubRepoSlug,
+                    url: Self.githubRepoURL
+                )
+                .padding(.trailing, -6)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider().opacity(0.45)
+
+            // Quick links row
+            HStack(spacing: 7) {
+                AboutOutlineButton(symbol: "globe", title: "项目主页") {
+                    NSWorkspace.shared.open(Self.githubRepoURL)
+                }
+                AboutOutlineButton(symbol: "doc.text", title: "更新日志") {
+                    NSWorkspace.shared.open(Self.githubChangelogURL)
+                }
+                AboutOutlineButton(symbol: "tag", title: "发布版本") {
+                    NSWorkspace.shared.open(Self.githubReleasesURL)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+
+            // Warm Star banner (CC Switch style)
+            if !meter.hideStarBanner {
+                Divider().opacity(0.35)
+                Group {
+                    if expanded {
+                        HStack(spacing: 8) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.orange)
+                            Text("如果 Skylight 帮到了你，欢迎在 GitHub 点个 Star")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.88)
+                            Spacer(minLength: 6)
+                            AboutOutlineButton(symbol: "star", title: "去点 Star") {
+                                NSWorkspace.shared.open(Self.githubRepoURL)
+                            }
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    meter.hideStarBanner = true
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 18, height: 18)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("关闭提示")
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.orange)
+                                    .padding(.top, 1.5)
+                                Text("如果 Skylight 帮到了你，欢迎在 GitHub 点个 Star")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.primary.opacity(0.85))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        meter.hideStarBanner = true
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 16, height: 16)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("关闭提示")
+                            }
+                            AboutOutlineButton(symbol: "star", title: "去点 Star") {
+                                NSWorkspace.shared.open(Self.githubRepoURL)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.orange.opacity(0.10))
+            }
+        }
+        .background(Color.primary.opacity(0.025), in: cardShape)
+        .clipShape(cardShape)
+        .overlay(
+            cardShape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+        )
     }
 }
 
@@ -2431,7 +3539,7 @@ final class MainWindow: NSObject, ObservableObject, NSToolbarDelegate, NSWindowD
     @StateObject private var notch: NotchDisplay
 
     init() {
-        CloudSettings.loadSessionInput()
+        CloudSessionStore.loadSessionInput()
         let meter = Meter()
         let notch = NotchDisplay()
         _meter = StateObject(wrappedValue: meter)

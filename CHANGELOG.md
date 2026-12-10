@@ -5,6 +5,42 @@ All notable changes to **Skylight** (macOS menu bar & notch air quality monitor 
 
 ---
 
+## [v1.22] - 2026-12-10
+
+### 中文更新说明
+
+#### ✨ 新功能与改进
+- **连接设置全面升级（独立窗口与状态栏窗口同步）**：
+  - 顶部新增**当前连接状态**展示（`局域网` / `Cloud` / `离线`）与**数据源**下拉切换，支持 `自动（动态展示当前数据源）` 及指定单个局域网地址或 MQTT 账号。
+  - 支持添加并管理**多个局域网地址**与**多个 IoTCloud MQTT 账号**：点击「添加地址」/「添加MQTT」展开表单，保存时按钮显示加载状态并验证连接，成功后以状态圆点胶囊展示并支持一键 `×` 删除，同时自动同步刷新数据源列表。
+  - **IoTCloud 多节点支持**：新增 `China · 中国`（`mqtt.fjrcn.cn`，默认）与 `US · 美国`（`mqtt.fjrcn.com`）节点切换；优化默认用户名输入交互（灰色默认展示、点击即清空、直接输密码自动沿用）。
+- **开机自启**：
+  - 在「设置 → 其他」中新增原生 **开机自启** 开关（基于 macOS `SMAppService`），支持实时同步登录项状态与快捷跳转系统设置授权。
+- **新增「关于」设置页**：
+  - 展示应用图标、当前版本号、GitHub 仓库地址（`W-H-Chen/daikin-air-notch`），提供检查更新、项目主页、更新日志与发布版本快捷入口。
+
+#### 🐛 修复
+- **应用图标缓存修复**：优化 `build.sh` 为临时目录完整组装后原子替换 `.app` 并刷新 LaunchServices，修复打包后 Finder 偶发显示默认空白图标的问题。
+
+---
+
+### English Release Notes
+
+#### ✨ New Features & Improvements
+- **Upgraded Connection Settings (Synced Across Popover & Standalone Window)**:
+  - Added a live **Connection Status** badge (`LAN` / `Cloud` / `Offline`) and a **Data Source** dropdown at the top of Connection Settings, supporting `Auto` (dynamically showing the active source) or pinning to a specific LAN endpoint or MQTT account.
+  - Added **multi-endpoint LAN** and **multi-account IoTCloud MQTT** management with expandable add forms, loading & verification states on save, status-dot pills with one-click removal, and automatic Data Source menu updates.
+  - Added **IoTCloud Regional Node** selection (`China · mqtt.fjrcn.cn` by default and `US · mqtt.fjrcn.com`) along with streamlined default username input handling.
+- **Launch at Login**:
+  - Added a native **Launch at Login** toggle in Settings → Other powered by macOS `SMAppService`, with automatic status sync and direct System Settings link when approval is required.
+- **New About Page**:
+  - Added an **About** tab in Settings displaying the app icon, version number, GitHub repository (`W-H-Chen/daikin-air-notch`), and quick links for Releases, Changelog, and Star.
+
+#### 🐛 Bug Fixes
+- **App Icon Cache Fix**: Updated `build.sh` to assemble `.app` bundles in a staging directory before atomic swap and LaunchServices refresh, preventing Finder from caching a blank placeholder icon during builds.
+
+---
+
 ## [v1.21] - 2026-12-10
 
 ### 中文更新说明

@@ -3,46 +3,94 @@ import OSLog
 
 private let cloudLog = Logger(subsystem: "local.daikin.air.ha-menu", category: "IoTCloud")
 
-@MainActor
-struct CloudSettings: Equatable {
-    var username: String
+enum CloudNode: String, Codable, CaseIterable, Identifiable, Hashable {
+    case china
+    case us
 
-    static var saved: Self {
-        let defaults = UserDefaults.standard
-        return Self(username: sessionCredential?.username ?? defaults.string(forKey: "cloudUsername") ?? "")
+    var id: Self { self }
+
+    var menuTitle: String {
+        switch self {
+        case .china: return "China · 中国"
+        case .us: return "US · 美国"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .china: return "中国节点"
+        case .us: return "美国节点"
+        }
+    }
+
+    var badgeTitle: String {
+        switch self {
+        case .china: return "中国"
+        case .us: return "美国"
+        }
+    }
+
+    var websocketURL: URL {
+        switch self {
+        case .china: return URL(string: "wss://mqtt.fjrcn.cn/mqtt")!
+        case .us: return URL(string: "wss://mqtt.fjrcn.com/mqtt")!
+        }
+    }
+
+    var webURL: URL {
+        switch self {
+        case .china: return URL(string: "https://mqtt.fjrcn.cn/")!
+        case .us: return URL(string: "https://mqtt.fjrcn.com/")!
+        }
+    }
+}
+
+struct CloudAccount: Identifiable, Codable, Equatable, Hashable {
+    let id: String
+    var username: String
+    var node: CloudNode
+
+    init(username: String, node: CloudNode) {
+        self.username = username
+        self.node = node
+        self.id = "\(node.rawValue):\(username)"
     }
 
     nonisolated var prefix: String {
         let scope = username.utf8.map { String(format: "%02x", $0) }.joined()
         return "phicomm/v2/u_\(scope)"
     }
+}
 
-    private static var sessionCredential: (username: String, password: String)?
+@MainActor
+enum CloudSessionStore {
+    private static var passwords: [String: String] = [:]
+    private(set) static var initialAccounts: [CloudAccount] = []
 
     static func loadSessionInput() {
         guard CommandLine.arguments.contains("--mqtt-stdin"),
-              let username = readLine(), let password = readLine() else { return }
-        _ = Self(username: username).save(password: password)
-    }
-
-    func password() -> String? {
-        guard let credential = Self.sessionCredential, credential.username == username else { return nil }
-        return credential.password
-    }
-
-    func save(password: String) -> Bool {
-        let defaults = UserDefaults.standard
-        if username.isEmpty {
-            Self.sessionCredential = nil
-            defaults.removeObject(forKey: "cloudUsername")
-            defaults.removeObject(forKey: "cloudDeviceID")
-            return true
+              let username = readLine()?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let password = readLine(),
+              !username.isEmpty, !password.isEmpty else { return }
+        let node: CloudNode = CommandLine.arguments.contains("--mqtt-us") ? .us : .china
+        let account = CloudAccount(username: username, node: node)
+        passwords[account.id] = password
+        if !initialAccounts.contains(where: { $0.id == account.id }) {
+            initialAccounts.append(account)
         }
-        let secret = password.isEmpty ? self.password() : password
-        guard let secret, !secret.isEmpty else { return false }
-        Self.sessionCredential = (username, secret)
-        defaults.set(username, forKey: "cloudUsername")
-        return true
+        UserDefaults.standard.set(username, forKey: "lastCloudUsername")
+    }
+
+    static func password(for accountID: String) -> String? {
+        passwords[accountID]
+    }
+
+    static func setPassword(_ password: String, for accountID: String) {
+        passwords[accountID] = password
+    }
+
+    static func removePassword(for accountID: String) {
+        passwords.removeValue(forKey: accountID)
     }
 }
 
@@ -201,8 +249,8 @@ struct CloudDiscovery {
     }
 }
 
-func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [String: CloudDevice] {
-    let url = URL(string: "wss://mqtt.fjrcn.cn/mqtt")!
+func cloudDevices(_ account: CloudAccount, password: String) async throws -> [String: CloudDevice] {
+    let url = account.node.websocketURL
     let socket = URLSession.shared.webSocketTask(with: url, protocols: ["mqtt"])
     socket.maximumMessageSize = 1_048_576
     socket.resume()
@@ -217,7 +265,7 @@ func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [
     }
 
     var reader = MQTTReader()
-    var discovery = CloudDiscovery(prefix: settings.prefix)
+    var discovery = CloudDiscovery(prefix: account.prefix)
     var subscribed = false
     var nextPacketID: UInt16 = 1
     var subscriptions: [UInt16: String] = [:]
@@ -232,7 +280,7 @@ func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [
     do {
         let clientID = "daikinair-" + UUID().uuidString.prefix(12)
         let login = mqttString("MQTT") + Data([4, 0xc2, 0, 15])
-            + mqttString(clientID) + mqttString(settings.username) + mqttString(password)
+            + mqttString(clientID) + mqttString(account.username) + mqttString(password)
         try await socket.send(.data(mqttPacket(0x10, login)))
         let (ack, response) = try await reader.next(socket)
         guard ack == 0x20, response.count == 2 else { throw CloudFailure.malformed }
@@ -240,7 +288,7 @@ func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [
 
         let (discoveryID, discoveryPacket) = packetID()
         try await socket.send(.data(mqttPacket(
-            0x82, discoveryPacket + mqttString(settings.prefix + "/discovery/+") + Data([0])
+            0x82, discoveryPacket + mqttString(account.prefix + "/discovery/+") + Data([0])
         )))
         while true {
             let (header, body) = try await reader.next(socket)
@@ -262,7 +310,7 @@ func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [
                         device.requestID = requestID
                         discovery.devices[id] = device
                         let (_, identifier) = packetID()
-                        let topic = settings.prefix + "/daikin/" + id + "/command"
+                        let topic = account.prefix + "/daikin/" + id + "/command"
                         let query = statusQuery(requestID, binary: binary)
                         try await socket.send(.data(mqttPacket(0x32, mqttString(topic) + identifier + query)))
                     }
@@ -270,7 +318,7 @@ func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [
             } else if let id = try discovery.receive(header, body), requested.insert(id).inserted {
                 let (packet, identifier) = packetID()
                 subscriptions[packet] = id
-                let topic = settings.prefix + "/daikin/" + id + "/#"
+                let topic = account.prefix + "/daikin/" + id + "/#"
                 try await socket.send(.data(mqttPacket(0x82, identifier + mqttString(topic) + Data([0]))))
             }
             if subscribed,
