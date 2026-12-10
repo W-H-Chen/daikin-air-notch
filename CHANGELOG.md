@@ -1,13 +1,15 @@
 # Changelog / 更新日志
 
-All notable changes to **Skylight** will be documented in this file.  
-本文件记录 **Skylight** 的所有重要版本更新内容。
+All notable changes to **Skylight** (macOS menu bar & notch air quality monitor for **Daikin Air Sensors**) will be documented in this file.  
+本文件记录 **Skylight**（面向**大金空气传感器**的 macOS 状态栏与刘海屏空气质量监测工具）的所有重要版本更新内容。
 
 ---
 
 ## [v1.21] - 2026-12-10
 
 ### 中文更新说明
+
+**Skylight** 是专为**大金空气传感器**（如 BRY88 系列等）打造的原生 macOS 状态栏与刘海屏空气质量监测应用。
 
 #### ✨ 核心功能与界面升级
 - **macOS 原生液态玻璃（Liquid Glass）视觉重构**：
@@ -36,6 +38,8 @@ All notable changes to **Skylight** will be documented in this file.
 ---
 
 ### English Release Notes
+
+**Skylight** is a native macOS menu bar and notch air quality monitor built specifically for **Daikin Air Sensors** (such as the BRY88 series).
 
 #### ✨ Features & UI Redesign
 - **Native macOS Liquid Glass UI**:
