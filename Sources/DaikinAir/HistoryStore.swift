@@ -2,29 +2,36 @@ import Foundation
 import SQLite3
 
 enum HistoryRange: String, CaseIterable, Identifiable {
-    case hours = "2 小时"
-    case day = "24 小时"
-    case week = "7 天"
-    case month = "30 天"
-    case year = "1 年"
+    case day = "24h"
+    case week = "7天"
+    case month = "30天"
+    case halfYear = "6个月"
+    case all = "全部"
 
     var id: Self { self }
-    var duration: TimeInterval {
+
+    var duration: TimeInterval? {
         switch self {
-        case .hours: return 7200
-        case .day: return 86400
-        case .week: return 604800
-        case .month: return 2592000
-        case .year: return 31536000
+        case .day: return 86_400
+        case .week: return 7 * 86_400
+        case .month: return 30 * 86_400
+        case .halfYear: return 182 * 86_400
+        case .all: return nil
         }
     }
 
-    var resolution: Int64 {
+    func resolution(for span: TimeInterval) -> Int64 {
         switch self {
-        case .hours, .day: return 300
-        case .week: return 3600
-        case .month: return 14400
-        case .year: return 86400
+        case .day: return 300
+        case .week: return 1_800
+        case .month: return 7_200
+        case .halfYear: return 43_200
+        case .all:
+            if span <= 2 * 86_400 { return 300 }
+            if span <= 14 * 86_400 { return 1_800 }
+            if span <= 60 * 86_400 { return 7_200 }
+            if span <= 240 * 86_400 { return 43_200 }
+            return 86_400
         }
     }
 }
@@ -41,13 +48,27 @@ final class HistoryStore {
     private let database: OpaquePointer
 
     init?(url: URL? = nil) {
-        let file = url ?? URL.applicationSupportDirectory
-            .appendingPathComponent("Daikin Air", isDirectory: true)
-            .appendingPathComponent("history.sqlite")
+        let fm = FileManager.default
+        let file: URL
+        if let url {
+            file = url
+        } else {
+            let skylightDir = URL.applicationSupportDirectory.appendingPathComponent("Skylight", isDirectory: true)
+            let skylightDB = skylightDir.appendingPathComponent("history.sqlite")
+            let legacyDB = URL.applicationSupportDirectory
+                .appendingPathComponent("Daikin Air", isDirectory: true)
+                .appendingPathComponent("history.sqlite")
+            if !fm.fileExists(atPath: skylightDB.path), fm.fileExists(atPath: legacyDB.path) {
+                try? fm.createDirectory(at: skylightDir, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+                try? fm.copyItem(at: legacyDB, to: skylightDB)
+            }
+            file = skylightDB
+        }
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try fm.createDirectory(at: file.deletingLastPathComponent(),
+                                   withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
         } catch { return nil }
         var handle: OpaquePointer?
         guard sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
@@ -66,10 +87,9 @@ final class HistoryStore {
             sqlite3_close(handle)
             return nil
         }
+        _ = sqlite3_exec(handle, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", nil, nil, nil)
         database = handle
         sqlite3_busy_timeout(database, 500)
-        let expiry = Int64(Date().timeIntervalSince1970 - HistoryRange.year.duration - 86400)
-        sqlite3_exec(database, "DELETE FROM measurements WHERE bucket < \(expiry)", nil, nil, nil)
     }
 
     deinit { sqlite3_close(database) }
@@ -107,7 +127,35 @@ final class HistoryStore {
         }
     }
 
+    private func earliestBucket(device: String, metric: Int) -> Int64? {
+        let sql = "SELECT MIN(bucket) FROM measurements WHERE device = ?1 AND metric = ?2"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        bind(device, to: statement)
+        sqlite3_bind_int(statement, 2, Int32(metric))
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) != SQLITE_NULL else { return nil }
+        return sqlite3_column_int64(statement, 0)
+    }
+
     func points(device: String, metric: Int, range: HistoryRange, now: Date = Date()) -> [HistoryPoint] {
+        let nowSec = now.timeIntervalSince1970
+        let startBucket: Int64
+        let span: TimeInterval
+        if let duration = range.duration {
+            startBucket = Int64(nowSec - duration) / 300 * 300
+            span = duration
+        } else if let earliest = earliestBucket(device: device, metric: metric) {
+            startBucket = earliest
+            span = max(3600, nowSec - Double(earliest))
+        } else {
+            startBucket = 0
+            span = 86_400
+        }
+        let resolution = range.resolution(for: span)
+
         let sql = """
             SELECT bucket / ?4 * ?4 AS period, SUM(total) / SUM(count), MIN(low), MAX(high), SUM(count)
             FROM measurements WHERE device = ?1 AND metric = ?2 AND bucket >= ?3
@@ -119,8 +167,8 @@ final class HistoryStore {
         defer { sqlite3_finalize(statement) }
         bind(device, to: statement)
         sqlite3_bind_int(statement, 2, Int32(metric))
-        sqlite3_bind_int64(statement, 3, Int64(now.timeIntervalSince1970 - range.duration) / 300 * 300)
-        sqlite3_bind_int64(statement, 4, range.resolution)
+        sqlite3_bind_int64(statement, 3, startBucket)
+        sqlite3_bind_int64(statement, 4, resolution)
         var points: [HistoryPoint] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             points.append(HistoryPoint(

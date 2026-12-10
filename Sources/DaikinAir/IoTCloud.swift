@@ -273,6 +273,12 @@ func cloudDevices(_ settings: CloudSettings, password: String) async throws -> [
                 let topic = settings.prefix + "/daikin/" + id + "/#"
                 try await socket.send(.data(mqttPacket(0x82, identifier + mqttString(topic) + Data([0]))))
             }
+            if subscribed,
+               !discovery.devices.isEmpty,
+               subscriptions.isEmpty,
+               discovery.devices.values.allSatisfy({ $0.fresh || $0.online == false || $0.subscriptionDenied }) {
+                return discovery.devices
+            }
         }
     } catch {
         if socket.closeCode == .goingAway || ContinuousClock.now >= expires {

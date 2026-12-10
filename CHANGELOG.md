@@ -1,0 +1,61 @@
+# Changelog / 更新日志
+
+All notable changes to **Skylight** will be documented in this file.  
+本文件记录 **Skylight** 的所有重要版本更新内容。
+
+---
+
+## [v1.21] - 2026-12-10
+
+### 中文更新说明
+
+#### ✨ 核心功能与界面升级
+- **macOS 原生液态玻璃（Liquid Glass）视觉重构**：
+  - 全面采用 macOS 26+ 官方原生液态玻璃组件，包括 Apple 日历同款胶囊分段选择器（`NSSegmentedControl`）、胶囊液态玻璃下拉菜单与大圆角胶囊按钮。
+  - 状态栏小面板支持 **正常 / 高斯模糊 / 液态玻璃** 三种窗口背景自由切换。
+- **刘海空气面板（Notch Air Panel）**：
+  - 支持带刘海的 MacBook 内建显示屏，鼠标悬停刘海区域自动优雅展开实时空气读数。
+  - 提供 **纯黑 / 渐变 / 液态玻璃** 三种刘海外观风格，支持刘海投影开关。
+  - 液态玻璃风格支持屏幕录制实时边缘折射，并提供 **背景压暗 / 高斯模糊 / 顶部黑晕** 三项精细滑块调节与一键恢复默认。
+- **多指标实时监测与历史趋势分析**：
+  - 实时展示 **PM2.5、PM10、CO₂、温度、湿度、TVOC** 六项空气质量指标与舒适度分级色带。
+  - 本地 SQLite 数据库自动归档历史数据，支持 **24h / 7天 / 30天 / 6个月 / 全部** 周期交互式面积渐变走势图与最低/平均/最高统计。
+  - 状态栏小面板悬停任意指标卡片即可在侧边弹出实时趋势小窗；独立大窗口点击卡片可查看全尺寸交互详情。
+- **双通道连接与灵活采样**：
+  - 同时支持 **局域网直连** 与 **IoTCloud（MQTT）自动发现多设备**，支持手动选择或自动优选在线传感器。
+  - 支持预设（5s ～ 2小时）及自定义单位（秒/分/时/天）的数据读取间隔，并可自定义状态栏常驻显示指标。
+- **自适应窗口与像素级对齐**：
+  - 独立窗口切换「空气数据」与「设置」时自动平滑伸缩窗口尺寸（类似系统设置体验），消除设置页大面积空白；切回空气数据时自动恢复上次窗口大小。
+  - 以系统红绿灯边距为基准，统一校准顶部工具栏液态玻璃外边框、四周留白及内部组件对齐。
+
+#### 🐛 修复与性能优化
+- **修复闪退**：解决独立窗口在「空气数据」与「设置」之间切换时可能触发的布局闪退问题。
+- **SQLite 查询缓存与 WAL 模式**：为历史曲线查询增加内存缓存并启用 SQLite WAL 模式，彻底消除主线程高频查询导致的卡顿。
+- **渲染与后台开销优化**：增加菜单栏读数位图缓存、消除刘海鼠标轮询高频异步任务分配、优化实时折射截屏帧率，并在 MQTT 收齐设备读数后提前收敛返回，大幅降低 CPU/GPU 占用。
+
+---
+
+### English Release Notes
+
+#### ✨ Features & UI Redesign
+- **Native macOS Liquid Glass UI**:
+  - Adopted official macOS 26+ Liquid Glass controls across the app, including native capsule segmented tab bars (`NSSegmentedControl`), glass dropdown menus, and capsule buttons.
+  - Added **Normal / Gaussian Blur / Liquid Glass** background styles for the menu bar popover.
+- **Notch Air Panel**:
+  - Hover over the MacBook notch to smoothly reveal live indoor air quality readings.
+  - Supports **Pure Black / Gradient / Liquid Glass** styles with optional drop shadow.
+  - Liquid Glass notch supports live screen-edge refraction (via Screen Recording permission) with customizable **Darkening / Gaussian Blur / Top Halo** sliders and one-click reset.
+- **Real-Time Monitoring & Historical Charts**:
+  - Tracks **PM2.5, PM10, CO₂, Temperature, Humidity, and TVOC** with color-coded comfort bands.
+  - Automatically archives readings to a local SQLite database with interactive gradient area charts and min/avg/max statistics across **24h / 7D / 30D / 6M / All** ranges.
+  - Hover any card in the menu bar popover for a side trend popup, or click any card in the standalone window for a detailed interactive view.
+- **Dual-Channel Connectivity & Flexible Polling**:
+  - Supports both **Local LAN** direct polling and **IoTCloud (MQTT)** multi-device auto-discovery with automatic or manual sensor selection.
+  - Configurable polling intervals (5s to 2h or custom seconds/minutes/hours/days) and customizable menu bar readout display.
+- **Adaptive Window Sizing & Alignment**:
+  - Smoothly resizes the standalone window when switching between Air Data and Settings (System Settings style), remembering your preferred dashboard window size.
+  - Pixel-aligned margins across the traffic lights, top-right glass segmented control, and all content panels.
+
+#### 🐛 Bug Fixes & Performance
+- **Crash Fix**: Fixed a crash when switching between Air Data and Settings in the standalone window.
+- **Database & Rendering Optimization**: Added in-memory caching for history chart queries with SQLite WAL mode, cached menu bar bitmap rendering, removed per-tick Task allocations in notch pointer tracking, tuned live refraction capture cadence, and enabled early MQTT return once all device readings arrive.

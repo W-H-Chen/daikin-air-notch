@@ -42,21 +42,59 @@ enum MenuReading: String, CaseIterable, Identifiable {
     }
 }
 
+private struct SkylightMenuBarGlyph: View {
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size)
+            let insetRect = rect.insetBy(dx: 1.0, dy: 1.0)
+            let framePath = Path(roundedRect: insetRect, cornerRadius: 3.6, style: .continuous)
+            context.stroke(framePath, with: .foreground, style: StrokeStyle(lineWidth: 1.25))
+
+            // Iconic Skylight arched top light beam inside the rounded squircle
+            let cx = rect.midX
+            let topY = insetRect.minY + 0.5
+            var dome = Path()
+            dome.move(to: CGPoint(x: cx - 4.4, y: topY))
+            dome.addQuadCurve(
+                to: CGPoint(x: cx + 4.4, y: topY),
+                control: CGPoint(x: cx, y: topY + 6.6)
+            )
+            dome.closeSubpath()
+            context.fill(dome, with: .foreground)
+
+            var halo = Path()
+            halo.move(to: CGPoint(x: insetRect.minX + 2.2, y: insetRect.maxY - 3.6))
+            halo.addQuadCurve(
+                to: CGPoint(x: insetRect.maxX - 2.2, y: insetRect.maxY - 3.6),
+                control: CGPoint(x: cx, y: insetRect.maxY - 6.8)
+            )
+            context.stroke(halo, with: .foreground, style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+        }
+        .frame(width: 15, height: 15)
+    }
+}
+
 struct MenuReadingLabel: View {
     var choice: MenuReading
     var display: DeviceDisplay
+    var showIcon: Bool = false
 
     var body: some View {
         let lines = choice.lines(display)
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(lines.indices, id: \.self) { index in
-                Text(lines[index])
-                    .font(.system(size: lines.count == 1 ? 12 : 9, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
+        HStack(spacing: 4) {
+            if showIcon {
+                SkylightMenuBarGlyph()
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(lines.indices, id: \.self) { index in
+                    Text(lines[index])
+                        .font(.system(size: lines.count == 1 ? 12 : 9, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                }
             }
         }
         .opacity(display.stale ? 0.62 : 1)
-        .accessibilityLabel(lines.joined(separator: "，") + (display.stale ? "，未更新" : ""))
+        .accessibilityLabel(lines.joined(separator: "，") + (display.stale ? "，离线" : ""))
     }
 }
 
@@ -83,7 +121,6 @@ struct NotchGeometry {
     let entry: CGRect
     let stay: CGRect
     let style: NotchStyle
-    let inkHalo: CGImage?
 
     init(screen: CGRect, cutout: ClosedRange<CGFloat>, height: CGFloat, style: NotchStyle = .gradient) {
         self.style = style
@@ -98,36 +135,92 @@ struct NotchGeometry {
                         width: surface.width + 88, height: surface.height + 52)
         entry = self.cutout.insetBy(dx: -7, dy: -6)
         stay = surface.insetBy(dx: -6, dy: -8)
-        inkHalo = style == .liquid ? NotchInkHalo.image(size: surface.size, cutout: self.cutout.size) : nil
     }
 }
 
 private enum NotchInkHalo {
-    static func image(size: CGSize, cutout: CGSize) -> CGImage? {
-        let width = Int(size.width.rounded(.up))
-        let height = Int(size.height.rounded(.up))
-        guard width > 0, height > 0 else { return nil }
+    static let scale: CGFloat = 2
+
+    @MainActor private static var cachedKey: HaloKey?
+    @MainActor private static var cachedImage: CGImage?
+
+    private struct HaloKey: Equatable {
+        let width: Int
+        let height: Int
+        let cutoutW: Int
+        let cutoutH: Int
+        let quantizedAmount: Int
+    }
+
+    @MainActor
+    static func cached(size: CGSize, cutout: CGSize, amount: Double) -> CGImage? {
+        let clamped = min(1.0, max(0.0, amount))
+        guard clamped > 0.002 else { return nil }
+        let quantized = Int((clamped * 200).rounded())
+        let key = HaloKey(
+            width: Int((size.width * scale).rounded(.up)),
+            height: Int((size.height * scale).rounded(.up)),
+            cutoutW: Int((cutout.width * 10).rounded()),
+            cutoutH: Int((cutout.height * 10).rounded()),
+            quantizedAmount: quantized
+        )
+        if key == cachedKey { return cachedImage }
+        let built = image(size: size, cutout: cutout, amount: Double(quantized) / 200.0)
+        cachedKey = key
+        cachedImage = built
+        return built
+    }
+
+    static func image(size: CGSize, cutout: CGSize, amount: Double) -> CGImage? {
+        let clamped = min(1.0, max(0.0, amount))
+        guard clamped > 0.002 else { return nil }
+        let pixelWidth = Int((size.width * scale).rounded(.up))
+        let pixelHeight = Int((size.height * scale).rounded(.up))
+        guard pixelWidth > 0, pixelHeight > 0 else { return nil }
+
         let corner: CGFloat = 10
         let flatHalfWidth = max(0, cutout.width / 2 - corner)
-        let feather = max(1, (size.height - cutout.height) * 0.86)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        for row in 0..<height {
-            let y = CGFloat(row) + 0.5
+        let baseFeather = max(1, (size.height - cutout.height) * 0.86)
+        // Proportional scaling: 50% (0.5) = 1.0x original range; 0%..100% scales X & Y spread in lockstep.
+        let proportional = CGFloat(clamped * 2.0)
+        let feather = max(0.5, baseFeather * proportional)
+        let innerSpan = feather * 0.74
+        let outerSpan = feather * 1.20
+
+        let fadeT = CGFloat(min(1.0, clamped / 0.12))
+        let masterOpacity = fadeT * fadeT * (3.0 - 2.0 * fadeT)
+
+        // 16-bit RGBA64 (65,536 gray levels per channel) + C2-continuous dual-quintic curve for rich, band-free black-to-gray gradations.
+        var pixels = [UInt16](repeating: 0, count: pixelWidth * pixelHeight * 4)
+        for row in 0..<pixelHeight {
+            let y = (CGFloat(row) + 0.5) / scale
             let down = max(0, y - cutout.height + corner)
-            for col in 0..<width {
-                let x = CGFloat(col) + 0.5 - size.width / 2
+            for col in 0..<pixelWidth {
+                let x = (CGFloat(col) + 0.5) / scale - size.width / 2
                 let out = max(0, abs(x) - flatHalfWidth)
-                let distance = hypot(out * 1.16, down) - corner
-                let phase = min(1, max(0, distance / feather))
-                let opacity = 1 - phase * phase * (3 - 2 * phase)
-                pixels[(row * width + col) * 4 + 3] = UInt8((opacity * 255).rounded())
+                let rawDist = max(0, hypot(out * 1.16, down) - corner)
+
+                let p1 = min(1.0, rawDist / innerSpan)
+                let s1 = 1.0 - p1 * p1 * p1 * (p1 * (6.0 * p1 - 15.0) + 10.0)
+
+                let p2 = min(1.0, rawDist / outerSpan)
+                let s2 = 1.0 - p2 * p2 * p2 * (p2 * (6.0 * p2 - 15.0) + 10.0)
+
+                let opacity = masterOpacity * (0.56 * s1 + 0.44 * s2)
+                let dither = (CGFloat(((row * 73 + col * 37) & 15)) / 15.0 - 0.5) / 65535.0
+                let finalAlpha = min(1.0, max(0.0, opacity + dither))
+                pixels[(row * pixelWidth + col) * 4 + 3] = UInt16((finalAlpha * 65535.0).rounded())
             }
         }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        let bitmapInfo = CGBitmapInfo(
+            rawValue: CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        return CGImage(width: pixelWidth, height: pixelHeight, bitsPerComponent: 16, bitsPerPixel: 64,
+                       bytesPerRow: pixelWidth * 8, space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: bitmapInfo, provider: provider, decode: nil,
+                       shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 
@@ -136,6 +229,11 @@ struct NotchHover {
     private static let leaveDelay = 0.34
     private(set) var expanded = false
     private var transitionAt: TimeInterval?
+
+    mutating func setExpanded(_ value: Bool) {
+        expanded = value
+        transitionAt = nil
+    }
 
     mutating func update(at time: TimeInterval, point: CGPoint, geometry: NotchGeometry) -> Bool? {
         let inside = (expanded ? geometry.stay : geometry.entry).contains(point)
@@ -164,6 +262,7 @@ private final class NotchPanel: NSPanel {
 private final class NotchPresentation: ObservableObject {
     @Published var expanded = false
     @Published var showReadings = false
+    @Published var windowNumber: Int?
 }
 
 @MainActor
@@ -171,6 +270,7 @@ final class NotchDisplay: ObservableObject {
     private weak var meter: Meter?
     private var panel: NotchPanel?
     private var config: AnyCancellable?
+    private var editingSub: AnyCancellable?
     private var screens: AnyCancellable?
     private var timer: Timer?
     private var revealTask: Task<Void, Never>?
@@ -186,6 +286,11 @@ final class NotchDisplay: ObservableObject {
             .sink { [weak self] enabled, style in
                 self?.configure(enabled: enabled, style: style)
             }
+        editingSub = meter.$editing.removeDuplicates()
+            .combineLatest(meter.$settingsCategory.removeDuplicates())
+            .sink { [weak self] _, _ in
+                Task { @MainActor in self?.syncEditingPreview() }
+            }
         screens = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self, weak meter] _ in
                 guard let meter else { return }
@@ -196,6 +301,33 @@ final class NotchDisplay: ObservableObject {
     static var screen: NSScreen? {
         NSScreen.screens.first {
             $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil
+        }
+    }
+
+    private var isSettingsPreviewActive: Bool {
+        guard let meter, meter.editing else { return false }
+        let hasVisibleWindow = NSApp.windows.contains { window in
+            window !== panel && window.isVisible && window.canBecomeKey && window.level != .statusBar
+        }
+        if !hasVisibleWindow {
+            meter.editing = false
+            return false
+        }
+        return meter.settingsCategory == .appearance
+    }
+
+    private func syncEditingPreview() {
+        guard let geometry else { return }
+        if isSettingsPreviewActive {
+            if !hover.expanded || panel?.isVisible != true {
+                hover.setExpanded(true)
+                open(in: geometry)
+            }
+        } else if hover.expanded && !geometry.stay.contains(NSEvent.mouseLocation) {
+            hover.setExpanded(false)
+            close()
+        } else {
+            trackPointer()
         }
     }
 
@@ -211,6 +343,7 @@ final class NotchDisplay: ObservableObject {
         hover = NotchHover()
         presentation.expanded = false
         presentation.showReadings = false
+        presentation.windowNumber = nil
         geometry = nil
         refractionRegion = nil
         guard enabled, let screen = Self.screen,
@@ -220,22 +353,35 @@ final class NotchDisplay: ObservableObject {
                                      style: style)
         self.geometry = geometry
         if style == .liquid { refractionRegion = NotchRefractionRegion(screen: screen, surface: geometry.surface) }
-        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.trackPointer() }
+        let timer = Timer(timeInterval: 1.0 / 24, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.trackPointer()
+            }
         }
-        timer.tolerance = 0.005
+        timer.tolerance = 0.012
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        if isSettingsPreviewActive {
+            hover.setExpanded(true)
+            open(in: geometry, immediate: true)
+        }
     }
 
     private func trackPointer() {
-        guard let geometry,
-              let opening = hover.update(at: ProcessInfo.processInfo.systemUptime,
+        guard let geometry else { return }
+        if isSettingsPreviewActive {
+            if !hover.expanded || panel?.isVisible != true {
+                hover.setExpanded(true)
+                open(in: geometry)
+            }
+            return
+        }
+        guard let opening = hover.update(at: ProcessInfo.processInfo.systemUptime,
                                          point: NSEvent.mouseLocation, geometry: geometry) else { return }
         if opening { open(in: geometry) } else { close() }
     }
 
-    private func open(in geometry: NotchGeometry) {
+    private func open(in geometry: NotchGeometry, immediate: Bool = false) {
         hideTask?.cancel()
         hideTask = nil
         guard let meter else { return }
@@ -258,8 +404,11 @@ final class NotchDisplay: ObservableObject {
             self.panel = panel
         }
         panel?.orderFrontRegardless()
+        if let num = panel?.windowNumber, num > 0 {
+            presentation.windowNumber = num
+        }
         panel?.contentView?.layoutSubtreeIfNeeded()
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = immediate || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !wasVisible && !reduceMotion {
             // Let the first collapsed frame reach the window before starting the morph.
             revealTask = Task { @MainActor [weak self] in
@@ -318,11 +467,13 @@ private struct NotchSilhouette: Shape {
         let left = rect.minX + shoulder
         let right = rect.maxX - shoulder
         let tangent = radius * 0.5522847498
+        let shoulderTangent = shoulder * 0.5522847498
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: right, y: rect.minY + shoulder),
-                          control: CGPoint(x: right, y: rect.minY))
+        path.addCurve(to: CGPoint(x: right, y: rect.minY + shoulder),
+                      control1: CGPoint(x: rect.maxX - shoulderTangent, y: rect.minY),
+                      control2: CGPoint(x: right, y: rect.minY + shoulder - shoulderTangent))
         path.addLine(to: CGPoint(x: right, y: rect.maxY - radius))
         path.addCurve(to: CGPoint(x: right - radius, y: rect.maxY),
                       control1: CGPoint(x: right, y: rect.maxY - radius + tangent),
@@ -332,10 +483,102 @@ private struct NotchSilhouette: Shape {
                       control1: CGPoint(x: left + radius - tangent, y: rect.maxY),
                       control2: CGPoint(x: left, y: rect.maxY - radius + tangent))
         path.addLine(to: CGPoint(x: left, y: rect.minY + shoulder))
-        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.minY),
-                          control: CGPoint(x: left, y: rect.minY))
+        path.addCurve(to: CGPoint(x: rect.minX, y: rect.minY),
+                      control1: CGPoint(x: left, y: rect.minY + shoulder - shoulderTangent),
+                      control2: CGPoint(x: rect.minX + shoulderTangent, y: rect.minY))
         path.closeSubpath()
         return path
+    }
+}
+
+private struct LiquidUniformBlur: NSViewRepresentable {
+    let silhouette: NotchSilhouette
+
+    func makeNSView(context: Context) -> UniformSurfaceBlurView {
+        let view = UniformSurfaceBlurView()
+        view.blendingMode = .behindWindow
+        view.material = .fullScreenUI
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.silhouette = silhouette
+        return view
+    }
+
+    func updateNSView(_ view: UniformSurfaceBlurView, context: Context) {
+        view.silhouette = silhouette
+    }
+}
+
+private final class UniformSurfaceBlurView: NSVisualEffectView {
+    var silhouette = NotchSilhouette(shoulder: 0, radius: 5) {
+        didSet {
+            if oldValue.shoulder != silhouette.shoulder || oldValue.radius != silhouette.radius {
+                needsLayout = true
+            }
+        }
+    }
+    private var maskSize = CGSize.zero
+    private var maskShoulder: CGFloat = -1
+    private var maskRadius: CGFloat = -1
+
+    override func layout() {
+        super.layout()
+        let size = bounds.size
+        guard size.width > 0, size.height > 0,
+              size != maskSize || silhouette.shoulder != maskShoulder || silhouette.radius != maskRadius else { return }
+        maskSize = size
+        maskShoulder = silhouette.shoulder
+        maskRadius = silhouette.radius
+        let shape = silhouette
+        maskImage = NSImage(size: size, flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setFillColor(NSColor.white.cgColor)
+            context.addPath(shape.path(in: rect).cgPath)
+            context.fillPath()
+            return true
+        }
+    }
+}
+
+private struct NotchLiquidSurface: View {
+    let silhouette: NotchSilhouette
+    let geometry: NotchGeometry
+    let refractedPicture: CGImage?
+    let refractionScale: CGFloat
+    let darkening: Double
+    let blur: Double
+    let haloAmount: Double
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        GeometryReader { viewport in
+            ZStack(alignment: .top) {
+                if reduceTransparency {
+                    Color(red: 0.12, green: 0.15, blue: 0.18)
+                } else if let picture = refractedPicture {
+                    Image(decorative: picture, scale: refractionScale)
+                        .resizable()
+                        .frame(width: geometry.surface.width, height: geometry.surface.height)
+                        .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
+                } else {
+                    // Uniform fallback (no artificial white border or bottom brightening) when Screen Recording is not yet authorized.
+                    if blur > 0.005 {
+                        LiquidUniformBlur(silhouette: silhouette)
+                            .opacity(min(1.0, pow(blur, 0.75)))
+                    }
+                    Color.black.opacity(min(1.0, max(0.0, darkening)))
+                }
+                if !reduceTransparency,
+                   let halo = NotchInkHalo.cached(size: geometry.surface.size, cutout: geometry.cutout.size,
+                                                  amount: haloAmount) {
+                    Image(decorative: halo, scale: NotchInkHalo.scale)
+                        .resizable()
+                        .frame(width: geometry.surface.width, height: geometry.surface.height)
+                        .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -353,12 +596,9 @@ private struct NotchBackdrop: View {
                 GeometryReader { viewport in
                     let seam = min(1, geometry.cutout.height / max(1, viewport.size.height))
                     let transition = 1 - seam
-                    let liquid = style == .liquid
                     ZStack {
                         if reduceTransparency {
                             Color(red: 0.12, green: 0.15, blue: 0.18)
-                        } else if liquid {
-                            Color.black.opacity(0.46)
                         } else {
                             NotchBlur(silhouette: silhouette)
                             RadialGradient(
@@ -366,25 +606,16 @@ private struct NotchBackdrop: View {
                                 center: UnitPoint(x: 0.63, y: 0.80), startRadius: 4, endRadius: 110
                             )
                         }
-                        if liquid, let halo = geometry.inkHalo {
-                            Image(decorative: halo, scale: 1)
-                                .resizable()
-                                .frame(width: geometry.surface.width, height: geometry.surface.height)
-                                .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
-                        } else {
-                            LinearGradient(stops: tintStops(seam: seam, transition: transition),
-                                           startPoint: .top, endPoint: .bottom)
-                        }
-                        if !liquid {
-                            silhouette.stroke(
-                                LinearGradient(stops: [
-                                    .init(color: .clear, location: seam),
-                                    .init(color: .white.opacity(0.10), location: seam + transition * 0.65),
-                                    .init(color: .white.opacity(0.27), location: 1)
-                                ], startPoint: .top, endPoint: .bottom),
-                                lineWidth: 1
-                            )
-                        }
+                        LinearGradient(stops: tintStops(seam: seam, transition: transition),
+                                       startPoint: .top, endPoint: .bottom)
+                        silhouette.stroke(
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: seam),
+                                .init(color: .white.opacity(0.10), location: seam + transition * 0.65),
+                                .init(color: .white.opacity(0.27), location: 1)
+                            ], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1
+                        )
                     }
                 }
             }
@@ -474,11 +705,18 @@ private struct NotchDepthShadow: View {
     }
 }
 
+private struct RefractionTaskKey: Equatable {
+    let active: Bool
+    let windowNumber: Int?
+    let retryToken: Int
+}
+
 private struct NotchContent: View {
     @ObservedObject var meter: Meter
     @ObservedObject var presentation: NotchPresentation
     let geometry: NotchGeometry
     let refractionRegion: NotchRefractionRegion?
+    @StateObject private var refractionFrames = NotchRefractionFrames()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private let accent = Color(red: 0.50, green: 0.85, blue: 0.74)
@@ -488,14 +726,25 @@ private struct NotchContent: View {
         let radius: CGFloat = geometry.style == .liquid ? NotchGeometry.liquidCorner : 19
         let shape = NotchSilhouette(shoulder: expanded ? NotchGeometry.shoulder : 0,
                                     radius: expanded ? radius : 5)
+        let refractionActive = geometry.style == .liquid && !reduceTransparency && presentation.showReadings
+        let glassParams = LiquidGlassParameters(darkening: meter.liquidDarkening, blur: meter.liquidBlur)
+        let captureKey = RefractionTaskKey(active: refractionActive,
+                                           windowNumber: presentation.windowNumber,
+                                           retryToken: meter.refractionRetryToken)
         ZStack(alignment: .top) {
-            if let refractionRegion, !reduceTransparency {
-                NotchRefractionView(enabled: presentation.showReadings && meter.notchRefractionEnabled,
-                                    region: refractionRegion)
-                    .frame(width: geometry.surface.width, height: geometry.surface.height, alignment: .top)
-                    .opacity(presentation.showReadings ? 1 : 0)
+            if geometry.style == .liquid {
+                NotchLiquidSurface(
+                    silhouette: shape,
+                    geometry: geometry,
+                    refractedPicture: refractionActive ? refractionFrames.picture : nil,
+                    refractionScale: refractionRegion?.scale ?? 2,
+                    darkening: meter.liquidDarkening,
+                    blur: meter.liquidBlur,
+                    haloAmount: meter.liquidHalo
+                )
+            } else {
+                NotchBackdrop(style: geometry.style, silhouette: shape, geometry: geometry)
             }
-            NotchBackdrop(style: geometry.style, silhouette: shape, geometry: geometry)
             let display = meter.displayed
             VStack(spacing: 3) {
                 shoulders(display)
@@ -516,24 +765,39 @@ private struct NotchContent: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: glassParams) { newParams in
+            refractionFrames.updateParameters(newParams, region: refractionRegion)
+        }
+        .task(id: captureKey) {
+            await refractionFrames.update(
+                active: refractionActive,
+                region: refractionRegion,
+                excludedWindowNumber: presentation.windowNumber,
+                parameters: glassParams,
+                retryToken: meter.refractionRetryToken
+            )
+        }
     }
 
     private func shoulders(_ display: DeviceDisplay) -> some View {
-        HStack(spacing: 0) {
+        let onlineGreen = Color(red: 0.28, green: 0.87, blue: 0.50)
+        let offlineRed = Color(red: 1.0, green: 0.38, blue: 0.36)
+        let badgeColor = display.channel == .offline ? offlineRed : onlineGreen
+        return HStack(spacing: 0) {
             Image(systemName: "wind")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(accent)
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
             Color.clear.frame(width: geometry.cutout.width)
-            Text(display.stale ? "未更新" : "实时")
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(display.stale ? Color.white.opacity(0.65) : accent)
+            Text(display.channel.notchTitle)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(badgeColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(.white.opacity(0.09), in: Capsule())
+                .background(badgeColor.opacity(0.15), in: Capsule())
                 .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, NotchGeometry.shoulder + 4)
@@ -542,11 +806,23 @@ private struct NotchContent: View {
 
     private func readings(_ display: DeviceDisplay) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(display.name.isEmpty ? "室内空气" : display.name)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(display.name.isEmpty ? "室内空气" : display.name)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if !display.notchTimestampText.isEmpty {
+                    Text(display.notchTimestampText)
+                        .font(.system(size: 9, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.50))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3),
                       alignment: .leading, spacing: 7) {
@@ -578,22 +854,43 @@ private struct NotchContent: View {
 struct MenuReadingImage: View {
     let choice: MenuReading
     let display: DeviceDisplay
+    let showIcon: Bool
 
-    var body: some View {
-        let label = MenuReadingLabel(choice: choice, display: display)
-        if let bitmap = bitmap(for: label) {
-            Image(nsImage: bitmap)
-                .accessibilityLabel(choice.lines(display).joined(separator: "，") + (display.stale ? "，未更新" : ""))
-        } else {
-            Text(choice.lines(display).joined(separator: " · "))
+    @MainActor
+    private enum Cache {
+        struct Key: Equatable {
+            let lines: [String]
+            let stale: Bool
+            let showIcon: Bool
         }
+        static var key: Key?
+        static var image: NSImage?
     }
 
-    private func bitmap(for label: MenuReadingLabel) -> NSImage? {
+    var body: some View {
+        let lines = choice.lines(display)
+        let currentKey = Cache.Key(lines: lines, stale: display.stale, showIcon: showIcon)
+        Group {
+            if let bitmap = cachedBitmap(for: currentKey) {
+                Image(nsImage: bitmap)
+            } else {
+                Text(lines.joined(separator: " · "))
+            }
+        }
+        .accessibilityLabel(lines.joined(separator: "，") + (display.stale ? "，离线" : ""))
+    }
+
+    private func cachedBitmap(for key: Cache.Key) -> NSImage? {
+        if Cache.key == key, let existing = Cache.image {
+            return existing
+        }
+        let label = MenuReadingLabel(choice: choice, display: display, showIcon: showIcon)
         let renderer = ImageRenderer(content: label.foregroundStyle(.black).fixedSize())
         renderer.scale = 2
         guard let bitmap = renderer.nsImage else { return nil }
         bitmap.isTemplate = true
+        Cache.key = key
+        Cache.image = bitmap
         return bitmap
     }
 }

@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "DaikinAir",
+    name: "Skylight",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "DaikinAir", targets: ["DaikinAir"])
+        .executable(name: "Skylight", targets: ["Skylight"])
     ],
     targets: [
         .executableTarget(
-            name: "DaikinAir",
+            name: "Skylight",
             path: "Sources/DaikinAir",
             linkerSettings: [
                 .linkedLibrary("sqlite3")
