@@ -11,7 +11,7 @@ enum MenuReading: String, CaseIterable, Identifiable {
         case .co2: return "CO₂"
         case .tvoc: return "TVOC"
         case .particulate: return "PM2.5 / PM10"
-        case .climate: return "温度 / 湿度"
+        case .climate: return L10n.t("温度 / 湿度", "Temp / Humidity")
         }
     }
 
@@ -104,9 +104,9 @@ enum NotchStyle: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .black: return "风格 1 · 纯黑"
-        case .gradient: return "风格 2 · 渐变"
-        case .liquid: return "风格 3 · 液态玻璃"
+        case .black: return L10n.t("风格 1 · 纯黑", "Style 1 · Pure Black")
+        case .gradient: return L10n.t("风格 2 · 渐变", "Style 2 · Gradient")
+        case .liquid: return L10n.t("风格 3 · 液态玻璃", "Style 3 · Liquid Glass")
         }
     }
 }
@@ -807,7 +807,7 @@ private struct NotchContent: View {
     private func readings(_ display: DeviceDisplay) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(display.name.isEmpty ? "室内空气" : display.name)
+                Text(display.name.isEmpty ? L10n.t("室内空气", "Indoor Air") : display.name)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)

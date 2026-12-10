@@ -54,6 +54,8 @@ cp "$ROOT_DIR/Resources/Info.plist" "$STAGE_DIR/Contents/Info.plist"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 cp "$ROOT_DIR/Resources/AppIcon-warm.png" "$RESOURCES_DIR/AppIcon-warm.png"
 cp "$ROOT_DIR/Resources/AppIcon-aurora.png" "$RESOURCES_DIR/AppIcon-aurora.png"
+cp "$ROOT_DIR/Resources/Sponsor-Alipay.jpg" "$RESOURCES_DIR/Sponsor-Alipay.jpg"
+cp "$ROOT_DIR/Resources/Sponsor-WeChat.jpg" "$RESOURCES_DIR/Sponsor-WeChat.jpg"
 
 rm -rf "$APP_DIR"
 mv "$STAGE_DIR" "$APP_DIR"

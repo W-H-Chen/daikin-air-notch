@@ -6,10 +6,12 @@ import SwiftUI
 struct HistoryRangeSwitcher: View {
     @Binding var selection: HistoryRange
     var compact = false
+    @ObservedObject private var l10n = L10n.shared
 
     var body: some View {
+        let _ = l10n.language
         LiquidGlassSegmentedBar(
-            items: HistoryRange.allCases.map { .init(title: $0.rawValue, value: $0) },
+            items: HistoryRange.allCases.map { .init(title: $0.localizedTitle, value: $0) },
             selection: $selection,
             controlSize: compact ? .regular : .large,
             distribution: .fillProportionally,
@@ -350,7 +352,7 @@ private struct HoverMetricSideView: View {
 
     private var index: Int { model.metricIndex }
     private var display: DeviceDisplay { meter.displayed }
-    private var title: String { index == 0 ? "二氧化碳 CO₂" : titles[index] }
+    private var title: String { index == 0 ? L10n.t("二氧化碳 CO₂", "Carbon Dioxide CO₂") : titles[index] }
 
     private var accentColor: Color {
         if let val = display.readings[index].number, !display.stale,
@@ -398,7 +400,7 @@ private struct HoverMetricSideView: View {
                 VStack(spacing: 6) {
                     Image(systemName: "chart.xyaxis.line")
                         .font(.title3)
-                    Text("暂无历史记录")
+                    Text(L10n.t("暂无历史记录", "No history yet"))
                         .font(.caption)
                 }
                 .foregroundStyle(.secondary)
@@ -420,9 +422,9 @@ private struct HoverMetricSideView: View {
                 let high = points.map(\.maximum).max() ?? 0
 
                 HStack(spacing: 0) {
-                    statColumn(label: "最低", value: format(low))
-                    statColumn(label: "平均", value: format(avg))
-                    statColumn(label: "最高", value: format(high))
+                    statColumn(label: L10n.t("最低", "Min"), value: format(low))
+                    statColumn(label: L10n.t("平均", "Avg"), value: format(avg))
+                    statColumn(label: L10n.t("最高", "Max"), value: format(high))
                 }
                 .padding(.top, 2)
             }

@@ -5,6 +5,44 @@ All notable changes to **Skylight** (macOS menu bar & notch air quality monitor 
 
 ---
 
+## [v1.23] - 2026-12-10
+
+### 中文更新说明
+
+#### ✨ 新功能与改进
+- **全应用中英文切换**：
+  - 在「设置 → 其他」新增**语言**选项（`中文` / `English`，默认 `中文`），无需重启即可实时切换独立窗口、状态栏弹窗、工具栏、刘海空气面板、历史曲线窗与关于弹窗的全部文案。
+- **独立窗口主题与程序坞图标控制**：
+  - 在独立窗口「设置 → 外观」顶部新增**主题**三图标分段选择器（`跟随系统` / `浅色` / `深色`，默认跟随系统，悬停展示提示气泡），仅作用于独立窗口及关于弹窗。
+  - 在「显示菜单栏图标」下方新增**在程序坞显示图标**开关，实时切换 Dock 图标显示并自动记忆偏好。
+- **「关于」页面与原生液态玻璃弹窗**：
+  - **本地更新日志弹窗**：点击「更新日志」直接以本地弹窗展示各版本更新摘要与 `新增` / `修复` / `优化` 标签，各版本右侧「详情」直达对应 GitHub Release。
+  - **鼓励一下弹窗**：新增「鼓励一下」入口，内置支付宝与微信支付收款码。
+  - 弹窗移除冗余顶部标题栏与关闭按钮，采用 macOS 26 官方 `scrollEdgeEffectStyle(.soft)` + `safeAreaBar` 渐进模糊滚动边缘遮罩及液态玻璃大圆角胶囊按钮。
+
+#### 🐛 修复与细节打磨
+- 修复「关于」页底部 Star 提示条顶部左右圆角异常，改为与分割线齐平的直角，并移除文案前的橙色五角星及冗余「项目主页」按钮。
+
+---
+
+### English Release Notes
+
+#### ✨ New Features & Improvements
+- **Live Chinese / English Localization**:
+  - Added a **Language** selector (`中文` / `English`, default `中文`) in Settings → Other that updates the entire app in real time without relaunching—covering the standalone window, menu bar popover, toolbar, notch panel, hover trend window, and About modals.
+- **Standalone Window Theme & Dock Icon Toggle**:
+  - Added a 3-icon **Theme** picker (`System` / `Light` / `Dark`, default `System`, with hover tooltips) at the top of Settings → Appearance in the standalone window only.
+  - Added a **Show Dock Icon** switch below Show Menu Bar Icon to toggle Dock visibility on the fly and persist preference across launches.
+- **About Page & Native Liquid Glass Modals**:
+  - **Local Changelog Modal**: Displays structured release notes locally with `Added` / `Fixed` / `Improved` tags and direct links to each version's GitHub Release.
+  - **Support Modal**: Added a **Support** button displaying bundled Alipay and WeChat Pay QR codes.
+  - Removed unnecessary modal titlebar chrome and adopted official macOS 26 `scrollEdgeEffectStyle(.soft)` + `safeAreaBar` progressive blur edge effects and Liquid Glass capsule buttons.
+
+#### 🐛 Bug Fixes & Polish
+- Fixed unintended rounded top corners on the About page's Star banner (now flush 90° angles along the divider), removed the leading orange star icon, and streamlined the quick-action buttons.
+
+---
+
 ## [v1.22] - 2026-12-10
 
 ### 中文更新说明

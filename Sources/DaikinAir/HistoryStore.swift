@@ -10,6 +10,16 @@ enum HistoryRange: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var localizedTitle: String {
+        switch self {
+        case .day: return "24h"
+        case .week: return L10n.t("7天", "7D")
+        case .month: return L10n.t("30天", "30D")
+        case .halfYear: return L10n.t("6个月", "6M")
+        case .all: return L10n.t("全部", "All")
+        }
+    }
+
     var duration: TimeInterval? {
         switch self {
         case .day: return 86_400

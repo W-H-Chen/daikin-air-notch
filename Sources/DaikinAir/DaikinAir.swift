@@ -8,7 +8,9 @@ import ServiceManagement
 
 import Combine
 
-let titles = ["CO₂", "PM2.5", "PM10", "温度", "湿度", "TVOC"]
+var titles: [String] {
+    ["CO₂", "PM2.5", "PM10", L10n.t("温度", "Temp"), L10n.t("湿度", "Humidity"), "TVOC"]
+}
 let ids = ["co2", "pm25", "pm10", "temperature", "humidity", "tvoc"]
 let units = ["ppm", "µg/m³", "µg/m³", "°C", "%", "ppb"]
 let refreshPresets = [5, 30, 60, 120, 300, 600, 1800, 3600, 7200]
@@ -18,13 +20,13 @@ func refreshPresetLabel(_ seconds: Int) -> String {
     switch seconds {
     case 5: return "5s"
     case 30: return "30s"
-    case 60: return "1分钟"
-    case 120: return "2分钟"
-    case 300: return "5分钟"
-    case 600: return "10分钟"
-    case 1800: return "30分钟"
-    case 3600: return "1小时"
-    case 7200: return "2小时"
+    case 60: return L10n.t("1分钟", "1m")
+    case 120: return L10n.t("2分钟", "2m")
+    case 300: return L10n.t("5分钟", "5m")
+    case 600: return L10n.t("10分钟", "10m")
+    case 1800: return L10n.t("30分钟", "30m")
+    case 3600: return L10n.t("1小时", "1h")
+    case 7200: return L10n.t("2小时", "2h")
     default: return "\(seconds)s"
     }
 }
@@ -35,10 +37,10 @@ enum RefreshUnit: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .seconds: return "秒"
-        case .minutes: return "分"
-        case .hours: return "时"
-        case .days: return "天"
+        case .seconds: return L10n.t("秒", "s")
+        case .minutes: return L10n.t("分", "m")
+        case .hours: return L10n.t("时", "h")
+        case .days: return L10n.t("天", "d")
         }
     }
     var multiplier: Int {
@@ -56,25 +58,25 @@ enum ConnectionChannel: Equatable {
 
     var notchTitle: String {
         switch self {
-        case .lan: return "局域网"
+        case .lan: return L10n.t("局域网", "LAN")
         case .mqtt: return "MQTT"
-        case .offline: return "离线"
+        case .offline: return L10n.t("离线", "Offline")
         }
     }
 
     var statusTitle: String {
         switch self {
-        case .lan: return "局域网"
+        case .lan: return L10n.t("局域网", "LAN")
         case .mqtt: return "Cloud"
-        case .offline: return "离线"
+        case .offline: return L10n.t("离线", "Offline")
         }
     }
 
     var autoSourceTitle: String {
         switch self {
-        case .lan: return "局域网"
+        case .lan: return L10n.t("局域网", "LAN")
         case .mqtt: return "IoTCloud"
-        case .offline: return "离线"
+        case .offline: return L10n.t("离线", "Offline")
         }
     }
 }
@@ -114,9 +116,9 @@ enum PopoverBackgroundStyle: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .normal: return "正常"
-        case .blur: return "高斯模糊"
-        case .liquid: return "液态玻璃"
+        case .normal: return L10n.t("正常", "Standard")
+        case .blur: return L10n.t("高斯模糊", "Blur")
+        case .liquid: return L10n.t("液态玻璃", "Liquid Glass")
         }
     }
 }
@@ -127,10 +129,10 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .connection: return "连接"
-        case .appearance: return "外观"
-        case .other: return "其他"
-        case .about: return "关于"
+        case .connection: return L10n.t("连接", "Connection")
+        case .appearance: return L10n.t("外观", "Appearance")
+        case .other: return L10n.t("其他", "Other")
+        case .about: return L10n.t("关于", "About")
         }
     }
 }
@@ -143,8 +145,8 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .warm: return "暮光（默认）"
-        case .aurora: return "极光"
+        case .warm: return L10n.t("暮光（默认）", "Twilight (Default)")
+        case .aurora: return L10n.t("极光", "Aurora")
         }
     }
 
@@ -276,40 +278,40 @@ struct DeviceDisplay {
     var name: String
     var readings = ids.map { _ in Reading() }
     var history = ids.map { _ in MetricHistory() }
-    var detail = "等待设备读数"
+    var detail = L10n.t("等待设备读数", "Waiting for readings")
     var stale = true
     var channel: ConnectionChannel = .offline
     var updatedAt: Date?
 
     var notchTimestampText: String {
         guard let updatedAt else { return "" }
-        return "已更新 · " + Self.notchFormatter.string(from: updatedAt)
+        return L10n.t("已更新 · ", "Updated · ") + Self.notchFormatter.string(from: updatedAt)
     }
 
     mutating func update(_ values: [Reading]?, source: String, fresh: Bool, unavailable: String,
-                         interval: Int, now: Date = Date()) {
+                         interval: Int, now: Date = Date(), isLAN: Bool = false) {
         for index in history.indices {
             history[index].record(fresh ? values?[index].number : nil, at: now, interval: interval)
         }
         guard let values else {
             stale = true
             channel = .offline
-            detail = unavailable + (readings.contains { $0.number != nil } ? " · 离线" : "")
+            detail = unavailable + (readings.contains { $0.number != nil } ? L10n.t(" · 离线", " · Offline") : "")
             return
         }
         readings = values
         stale = !fresh
         guard fresh else {
             channel = .offline
-            detail = unavailable + " · 缓存读数"
+            detail = unavailable + L10n.t(" · 缓存读数", " · Cached")
             return
         }
         guard values.contains(where: { $0.number != nil }) else {
             channel = .offline
-            detail = source + " · 暂无有效读数"
+            detail = source + L10n.t(" · 暂无有效读数", " · No valid readings")
             return
         }
-        channel = (source == "局域网") ? .lan : .mqtt
+        channel = isLAN ? .lan : .mqtt
         updatedAt = now
         detail = source + " · " + now.formatted(date: .omitted, time: .standard)
     }
@@ -430,6 +432,38 @@ struct DeviceDisplay {
     @Published var hideStarBanner = UserDefaults.standard.bool(forKey: "hideStarBanner") {
         didSet { UserDefaults.standard.set(hideStarBanner, forKey: "hideStarBanner") }
     }
+    @Published var language: AppLanguage = L10n.shared.language {
+        didSet {
+            L10n.shared.language = language
+        }
+    }
+    @Published var showDockIcon = UserDefaults.standard.bool(forKey: "showDockIcon") {
+        didSet {
+            UserDefaults.standard.set(showDockIcon, forKey: "showDockIcon")
+            applyDockIconPolicy(keepWindowFocus: true)
+        }
+    }
+    @Published var windowTheme = AppTheme(
+        rawValue: UserDefaults.standard.string(forKey: "windowTheme") ?? ""
+    ) ?? .system {
+        didSet {
+            UserDefaults.standard.set(windowTheme.rawValue, forKey: "windowTheme")
+            AboutModalController.shared.updateAppearance(windowTheme)
+        }
+    }
+
+    func applyDockIconPolicy(keepWindowFocus: Bool) {
+        let policy: NSApplication.ActivationPolicy = showDockIcon ? .regular : .accessory
+        if NSApp.activationPolicy() != policy {
+            NSApp.setActivationPolicy(policy)
+        }
+        if showDockIcon {
+            appIcon.applyToApplication(persistBundleIcon: false)
+        }
+        if keepWindowFocus {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
 
     func refreshLaunchAtLoginStatus() {
         let status = SMAppService.mainApp.status
@@ -447,8 +481,8 @@ struct DeviceDisplay {
             }
         } catch {
             launchAtLoginError = enabled
-                ? "开启开机自启失败，请确认应用位于「应用程序」文件夹中"
-                : "关闭开机自启失败"
+                ? L10n.t("开启开机自启失败，请确认应用位于「应用程序」文件夹中", "Failed to enable Launch at Login. Make sure Skylight.app is in Applications.")
+                : L10n.t("关闭开机自启失败", "Failed to disable Launch at Login.")
         }
         refreshLaunchAtLoginStatus()
     }
@@ -531,24 +565,24 @@ struct DeviceDisplay {
     var dataSourceButtonTitle: String {
         switch dataSource {
         case .auto:
-            return "自动（\(autoResolvedSourceLabel)）"
+            return L10n.t("自动（\(autoResolvedSourceLabel)）", "Auto (\(autoResolvedSourceLabel))")
         case .lan(let id):
             if let entry = lanEntries.first(where: { $0.id == id }) {
-                return "局域网 · \(entry.displayAddress)"
+                return L10n.t("局域网 · \(entry.displayAddress)", "LAN · \(entry.displayAddress)")
             }
-            return "自动（\(autoResolvedSourceLabel)）"
+            return L10n.t("自动（\(autoResolvedSourceLabel)）", "Auto (\(autoResolvedSourceLabel))")
         case .cloud(let id):
             if let account = cloudAccounts.first(where: { $0.id == id }) {
                 return "IoTCloud · \(cloudOptionLabel(for: account))"
             }
-            return "自动（\(autoResolvedSourceLabel)）"
+            return L10n.t("自动（\(autoResolvedSourceLabel)）", "Auto (\(autoResolvedSourceLabel))")
         }
     }
 
     func cloudOptionLabel(for account: CloudAccount) -> String {
         let sameNameCount = cloudAccounts.filter { $0.username == account.username }.count
         if sameNameCount > 1 {
-            return "\(account.username)（\(account.node.badgeTitle)）"
+            return L10n.t("\(account.username)（\(account.node.badgeTitle)）", "\(account.username) (\(account.node.badgeTitle))")
         }
         return account.username
     }
@@ -572,7 +606,7 @@ struct DeviceDisplay {
     }
 
     var displayed: DeviceDisplay {
-        devices[selection] ?? DeviceDisplay(name: "", detail: cloudStatus.isEmpty ? "等待设备读数" : cloudStatus)
+        devices[selection] ?? DeviceDisplay(name: "", detail: cloudStatus.isEmpty ? L10n.t("等待设备读数", "Waiting for readings") : cloudStatus)
     }
 
     init() {
@@ -749,12 +783,12 @@ struct DeviceDisplay {
         guard !lanAddingBusy else { return }
         let input = lanDraftAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, let url = server(input) else {
-            lanError = "请检查设备地址"
+            lanError = L10n.t("请检查设备地址", "Please check the device address")
             return
         }
         let normalized = url.absoluteString
         guard !lanEntries.contains(where: { $0.id == normalized }) else {
-            lanError = "该局域网地址已添加"
+            lanError = L10n.t("该局域网地址已添加", "This LAN address is already added")
             return
         }
         lanAddingBusy = true
@@ -763,7 +797,7 @@ struct DeviceDisplay {
             let snapshot = await fetch(url)
             lanAddingBusy = false
             guard let snapshot else {
-                lanError = "无法连接该局域网地址，请检查网络或地址"
+                lanError = L10n.t("无法连接该局域网地址，请检查网络或地址", "Unable to reach this LAN sensor. Check network or address.")
                 return
             }
             let endpoint = LANEndpoint(urlString: normalized, deviceID: snapshot.deviceID)
@@ -825,20 +859,20 @@ struct DeviceDisplay {
             : cloudDraftUsername
         let username = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !username.isEmpty else {
-            cloudError = "请输入 MQTT 用户名"
+            cloudError = L10n.t("请输入 MQTT 用户名", "Please enter MQTT username")
             return
         }
         guard !cloudDraftPassword.isEmpty else {
-            cloudError = "请输入 MQTT 密码"
+            cloudError = L10n.t("请输入 MQTT 密码", "Please enter MQTT password")
             return
         }
         guard username.utf8.count <= 256, cloudDraftPassword.utf8.count <= 1024 else {
-            cloudError = "MQTT 用户名或密码过长"
+            cloudError = L10n.t("MQTT 用户名或密码过长", "MQTT username or password is too long")
             return
         }
         let account = CloudAccount(username: username, node: cloudDraftNode)
         guard !cloudAccounts.contains(where: { $0.id == account.id }) else {
-            cloudError = "该节点下已添加此账号"
+            cloudError = L10n.t("该节点下已添加此账号", "This account is already added on this node")
             return
         }
         let password = cloudDraftPassword
@@ -868,7 +902,7 @@ struct DeviceDisplay {
                 cloudError = failure.label
             } catch {
                 cloudAddingBusy = false
-                cloudError = "IoTCloud · 连接失败"
+                cloudError = L10n.t("IoTCloud · 连接失败", "IoTCloud · Connection failed")
             }
         }
     }
@@ -1084,7 +1118,7 @@ struct DeviceDisplay {
                 }
             case .failure(let err):
                 cloudOnline[account.id] = false
-                let label = (err as? CloudFailure)?.label ?? "IoTCloud · 连接失败"
+                let label = (err as? CloudFailure)?.label ?? L10n.t("IoTCloud · 连接失败", "IoTCloud · Connection failed")
                 cloudErrors.append(label)
             }
         }
@@ -1122,10 +1156,11 @@ struct DeviceDisplay {
                     cloud.readings,
                     source: "IoTCloud",
                     fresh: cloud.fresh,
-                    unavailable: cloud.subscriptionDenied ? "IoTCloud · 无权订阅读数"
-                        : cloud.online == false ? "IoTCloud · 设备离线" : "IoTCloud · 暂无新读数",
+                    unavailable: cloud.subscriptionDenied ? L10n.t("IoTCloud · 无权订阅读数", "IoTCloud · Subscription denied")
+                        : cloud.online == false ? L10n.t("IoTCloud · 设备离线", "IoTCloud · Device offline") : L10n.t("IoTCloud · 暂无新读数", "IoTCloud · No recent readings"),
                     interval: refreshInterval,
-                    now: sampleTime
+                    now: sampleTime,
+                    isLAN: false
                 )
             }
             updated[id] = display
@@ -1134,7 +1169,7 @@ struct DeviceDisplay {
         if let cloudError {
             for id in updated.keys where !freshLANKeys.contains(id) && lanByKey[id] == nil {
                 updated[id]?.update(nil, source: "IoTCloud", fresh: false, unavailable: cloudError,
-                                    interval: refreshInterval, now: sampleTime)
+                                    interval: refreshInterval, now: sampleTime, isLAN: false)
             }
         }
 
@@ -1145,16 +1180,17 @@ struct DeviceDisplay {
             let alreadyFreshFromCloud = updated[key]?.stale == false
             if hasReadings || !alreadyFreshFromCloud {
                 let fallbackName = key.hasPrefix("lan:")
-                    ? "局域网 · " + endpoint.displayAddress
+                    ? L10n.t("局域网 · ", "LAN · ") + endpoint.displayAddress
                     : "DAIKIN · " + key.suffix(6).uppercased()
                 var display = updated[key] ?? devices[key] ?? DeviceDisplay(name: fallbackName)
                 display.update(
                     snap?.readings,
-                    source: "局域网",
+                    source: L10n.t("局域网", "LAN"),
                     fresh: snap != nil,
-                    unavailable: "局域网 · 无法连接",
+                    unavailable: L10n.t("局域网 · 无法连接", "LAN · Unreachable"),
                     interval: refreshInterval,
-                    now: sampleTime
+                    now: sampleTime,
+                    isLAN: true
                 )
                 updated[key] = display
             }
@@ -1174,7 +1210,7 @@ struct DeviceDisplay {
            preferred == "lan:" + firstLAN.urlString {
             select(resolvedID)
         }
-        cloudStatus = cloudError ?? (!targetClouds.isEmpty && combinedCloud.isEmpty ? "IoTCloud · 未发现大金设备" : "")
+        cloudStatus = cloudError ?? (!targetClouds.isEmpty && combinedCloud.isEmpty ? L10n.t("IoTCloud · 未发现大金设备", "IoTCloud · No Daikin devices found") : "")
     }
 }
 
@@ -1192,12 +1228,18 @@ private enum MetricTone {
 
 private struct MetricBand: Identifiable {
     let id: Double
-    let label: String
+    let zh: String
+    let en: String
     let tone: MetricTone
 
-    init(_ limit: Double, _ label: String, _ tone: MetricTone) {
+    var label: String {
+        L10n.t(zh, en)
+    }
+
+    init(_ limit: Double, _ zh: String, _ en: String, _ tone: MetricTone) {
         id = limit
-        self.label = label
+        self.zh = zh
+        self.en = en
         self.tone = tone
     }
 }
@@ -1217,14 +1259,41 @@ private struct MetricScale {
 
 private let metricOrder = [1, 2, 0, 3, 4, 5]
 private let metricScales: [MetricScale] = [
-    .init(maximum: 2500, bands: [.init(1000, "舒适", .good), .init(1500, "偏高", .caution), .init(.infinity, "建议通风", .high)]),
-    .init(maximum: 250, bands: [.init(35, "优", .good), .init(60, "良", .good), .init(115, "轻度", .caution),
-                              .init(150, "中度", .caution), .init(250, "重度", .high), .init(.infinity, "严重", .high)]),
-    .init(maximum: 420, bands: [.init(50, "优", .good), .init(120, "良", .good), .init(250, "轻度", .caution),
-                              .init(350, "中度", .caution), .init(420, "重度", .high), .init(.infinity, "严重", .high)]),
-    .init(maximum: 40, bands: [.init(18, "偏凉", .caution), .init(26, "舒适", .good), .init(.infinity, "偏热", .caution)]),
-    .init(maximum: 100, bands: [.init(40, "偏干", .caution), .init(60, "舒适", .good), .init(.infinity, "偏湿", .caution)]),
-    .init(maximum: 1000, bands: [.init(300, "参考内", .good), .init(.infinity, "建议通风", .caution)])
+    .init(maximum: 2500, bands: [
+        .init(1000, "舒适", "Good", .good),
+        .init(1500, "偏高", "Elevated", .caution),
+        .init(.infinity, "建议通风", "Ventilate", .high)
+    ]),
+    .init(maximum: 250, bands: [
+        .init(35, "优", "Great", .good),
+        .init(60, "良", "Good", .good),
+        .init(115, "轻度", "Light", .caution),
+        .init(150, "中度", "Moderate", .caution),
+        .init(250, "重度", "Heavy", .high),
+        .init(.infinity, "严重", "Severe", .high)
+    ]),
+    .init(maximum: 420, bands: [
+        .init(50, "优", "Great", .good),
+        .init(120, "良", "Good", .good),
+        .init(250, "轻度", "Light", .caution),
+        .init(350, "中度", "Moderate", .caution),
+        .init(420, "重度", "Heavy", .high),
+        .init(.infinity, "严重", "Severe", .high)
+    ]),
+    .init(maximum: 40, bands: [
+        .init(18, "偏凉", "Cool", .caution),
+        .init(26, "舒适", "Good", .good),
+        .init(.infinity, "偏热", "Warm", .caution)
+    ]),
+    .init(maximum: 100, bands: [
+        .init(40, "偏干", "Dry", .caution),
+        .init(60, "舒适", "Good", .good),
+        .init(.infinity, "偏湿", "Humid", .caution)
+    ]),
+    .init(maximum: 1000, bands: [
+        .init(300, "参考内", "Normal", .good),
+        .init(.infinity, "建议通风", "Ventilate", .caution)
+    ])
 ]
 
 func metricToneColor(index: Int, value: Double) -> Color? {
@@ -1314,7 +1383,7 @@ private struct MetricCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: expanded ? 12 : 7) {
             HStack(spacing: 5) {
-                Text(expanded && index == 0 ? "二氧化碳 CO₂" : titles[index])
+                Text(expanded && index == 0 ? L10n.t("二氧化碳 CO₂", "Carbon Dioxide CO₂") : titles[index])
                     .font(expanded ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
                 if expanded { Spacer(minLength: 0) }
                 if let grade {
@@ -1340,7 +1409,7 @@ private struct MetricCard: View {
                 }
                 if let change = recentChange {
                     Spacer(minLength: 3)
-                    Text((change > 0 ? "+" : "") + formatted(change) + " / 10 分钟")
+                    Text((change > 0 ? "+" : "") + formatted(change) + L10n.t(" / 10 分钟", " / 10m"))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -1420,7 +1489,7 @@ private struct MetricCard: View {
         )
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(range.rawValue).font(.caption)
+                Text(range.localizedTitle).font(.caption)
                 Spacer(minLength: 0)
                 if let low = points.map(\.minimum).min(), let high = points.map(\.maximum).max() {
                     Text("\(formatted(low))–\(formatted(high)) \(units[index])")
@@ -1430,7 +1499,7 @@ private struct MetricCard: View {
             }
             .foregroundStyle(.secondary)
             if points.isEmpty {
-                Text("等待读数")
+                Text(L10n.t("等待读数", "Waiting"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 88)
@@ -1627,14 +1696,15 @@ private struct ModeGlassSwitcher: View {
     @ObservedObject var meter: Meter
 
     var body: some View {
+        let _ = meter.language
         let binding = Binding(
             get: { meter.editing },
             set: { meter.setEditing($0) }
         )
         LiquidGlassSegmentedBar(
             items: [
-                .init(title: "空气数据", value: false),
-                .init(title: "设置", value: true)
+                .init(title: L10n.t("空气数据", "Air Data"), value: false),
+                .init(title: L10n.t("设置", "Settings"), value: true)
             ],
             selection: binding,
             controlSize: .large,
@@ -1721,12 +1791,15 @@ private struct CircularGlassIconButton: View {
 }
 
 private struct QuitPillButton: View {
+    @ObservedObject private var l10n = L10n.shared
+
     var body: some View {
+        let _ = l10n.language
         let label = HStack(spacing: 6) {
             Image(systemName: "power")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("退出")
+            Text(L10n.t("退出", "Quit"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary.opacity(0.88))
         }
@@ -1829,7 +1902,7 @@ private struct IoTCloudStatusRow: View {
                     hoverState.hovering = hovering
                 }
             }
-            .help("打开 IoTCloud 网页 (\(url.absoluteString))")
+            .help(L10n.t("打开 IoTCloud 网页 (\(url.absoluteString))", "Open IoTCloud (\(url.absoluteString))"))
 
             if !suffixText.isEmpty {
                 Text(suffixText)
@@ -1867,7 +1940,7 @@ private struct TrafficLightCloseCircleButton: View {
                 hoverState.hovering = hovering
             }
         }
-        .help("关闭")
+        .help(L10n.t("关闭", "Close"))
     }
 }
 
@@ -1881,9 +1954,9 @@ private struct SensorGlassSelector: View {
             return chosen.name.isEmpty ? preferred : chosen.name
         }
         if !display.name.isEmpty {
-            return "自动选择 · " + display.name
+            return L10n.t("自动选择 · ", "Auto · ") + display.name
         }
-        return "自动选择"
+        return L10n.t("自动选择", "Auto")
     }
 
     private var statusColor: Color {
@@ -1893,6 +1966,7 @@ private struct SensorGlassSelector: View {
     }
 
     var body: some View {
+        let _ = meter.language
         LiquidGlassMenuDropdown(
             title: currentTitle,
             statusDotColor: statusColor,
@@ -1904,10 +1978,11 @@ private struct SensorGlassSelector: View {
             Button {
                 meter.select("")
             } label: {
+                let autoLabel = L10n.t("自动选择", "Auto")
                 if meter.preferred == nil {
-                    Label("自动选择", systemImage: "checkmark")
+                    Label(autoLabel, systemImage: "checkmark")
                 } else {
-                    Text("自动选择")
+                    Text(autoLabel)
                 }
             }
             if !meter.deviceIDs.isEmpty {
@@ -1997,6 +2072,12 @@ private struct AdaptiveCompactActionButton: View {
                 .clipShape(Capsule())
                 .disabled(disabled)
         }
+    }
+}
+
+private struct ExactRectangleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect)
     }
 }
 
@@ -2094,7 +2175,7 @@ private struct ConnectionEntryPill: View {
                     deleteHover.hovering = hovering
                 }
             }
-            .help("删除")
+            .help(L10n.t("删除", "Remove"))
         }
         .padding(.leading, 11)
         .padding(.trailing, 7)
@@ -2278,8 +2359,10 @@ private struct SettingsCategoryItemButton: View {
 private struct SettingsCategorySelector: View {
     @Binding var selection: SettingsCategory
     let vertical: Bool
+    @ObservedObject private var l10n = L10n.shared
 
     var body: some View {
+        let _ = l10n.language
         if vertical {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(SettingsCategory.allCases) { category in
@@ -2294,7 +2377,7 @@ private struct SettingsCategorySelector: View {
                     }
                 }
             }
-            .frame(width: 72, alignment: .leading)
+            .frame(width: 84, alignment: .leading)
         } else {
             HStack(spacing: 22) {
                 Spacer(minLength: 0)
@@ -2336,10 +2419,12 @@ private struct SettingsSwitchRow: View {
 
 private struct AppIconPickerRow: View {
     @Binding var selection: AppIconChoice
+    @ObservedObject private var l10n = L10n.shared
 
     var body: some View {
+        let _ = l10n.language
         HStack(alignment: .center, spacing: 12) {
-            Text("应用图标")
+            Text(L10n.t("应用图标", "App Icon"))
                 .font(.system(size: 13))
             Spacer(minLength: 8)
             HStack(spacing: 12) {
@@ -2402,7 +2487,7 @@ struct Panel: View {
                     if let openMainWindow {
                         CircularGlassIconButton(
                             symbol: Self.openWindowSymbol,
-                            helpText: "打开大窗口"
+                            helpText: L10n.t("打开大窗口", "Open Window")
                         ) {
                             HoverChartController.shared.hideImmediately()
                             openMainWindow()
@@ -2442,7 +2527,7 @@ struct Panel: View {
                             ? meter.cloudStatus : ""
                         IoTCloudStatusRow(statusText: cloudLine, url: meter.activeCloudWebURL)
                         if let url = meter.activeLANURL {
-                            SubtleExternalLinkButton(title: "设备网页", url: url)
+                            SubtleExternalLinkButton(title: L10n.t("设备网页", "Device Web"), url: url)
                                 .padding(.leading, -6)
                         }
                     }
@@ -2465,7 +2550,7 @@ struct Panel: View {
                                 .lineLimit(1)
                             Spacer(minLength: 6)
                             if let url = meter.activeLANURL {
-                                SubtleExternalLinkButton(title: "设备网页", url: url)
+                                SubtleExternalLinkButton(title: L10n.t("设备网页", "Device Web"), url: url)
                                     .padding(.trailing, -6)
                             }
                         }
@@ -2501,7 +2586,7 @@ struct Panel: View {
                 }
                 CircularGlassIconButton(
                     symbol: "arrow.clockwise",
-                    helpText: "刷新",
+                    helpText: L10n.t("刷新", "Refresh"),
                     disabled: meter.busy
                 ) {
                     Task { await meter.refresh() }
@@ -2568,6 +2653,7 @@ struct Panel: View {
     }
 
     private var connectionSettingsPane: some View {
+        let _ = meter.language
         let channel = meter.displayed.channel
         let statusColor = channel == .offline
             ? Color(red: 0.92, green: 0.34, blue: 0.33)
@@ -2576,7 +2662,7 @@ struct Panel: View {
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Text("当前连接状态")
+                    Text(L10n.t("当前连接状态", "Connection Status"))
                         .font(.system(size: 13))
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
@@ -2593,7 +2679,7 @@ struct Panel: View {
                 }
 
                 HStack(spacing: 10) {
-                    Text("数据源")
+                    Text(L10n.t("数据源", "Data Source"))
                         .font(.system(size: 13))
                     Spacer(minLength: 8)
                     LiquidGlassMenuDropdown(
@@ -2603,17 +2689,17 @@ struct Panel: View {
                         maxWidth: expanded ? 280 : 210
                     ) {
                         if !meter.hasAnyDataSource {
-                            Button("请先添加 IoTCloud的MQTT 或 局域网地址") {}
+                            Button(L10n.t("请先添加 IoTCloud的MQTT 或 局域网地址", "Add an IoTCloud MQTT account or LAN address first")) {}
                                 .disabled(true)
                             Divider()
-                            Button("自动") {}
+                            Button(L10n.t("自动", "Auto")) {}
                                 .disabled(true)
-                            Button("局域网") {}
+                            Button(L10n.t("局域网", "LAN")) {}
                                 .disabled(true)
                             Button("IoTCloud") {}
                                 .disabled(true)
                         } else {
-                            let autoTitle = "自动（\(meter.autoResolvedSourceLabel)）"
+                            let autoTitle = L10n.t("自动（\(meter.autoResolvedSourceLabel)）", "Auto (\(meter.autoResolvedSourceLabel))")
                             Button {
                                 meter.selectDataSource(.auto)
                             } label: {
@@ -2627,11 +2713,11 @@ struct Panel: View {
                             Divider()
 
                             if meter.lanEntries.isEmpty {
-                                Button("局域网") {}
+                                Button(L10n.t("局域网", "LAN")) {}
                                     .disabled(true)
                             } else {
                                 ForEach(meter.lanEntries) { entry in
-                                    let label = "局域网 · \(entry.displayAddress)"
+                                    let label = L10n.t("局域网 · \(entry.displayAddress)", "LAN · \(entry.displayAddress)")
                                     Button {
                                         meter.selectDataSource(.lan(entry.id))
                                     } label: {
@@ -2672,11 +2758,11 @@ struct Panel: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 8) {
-                    Text("局域网传感器")
+                    Text(L10n.t("局域网传感器", "LAN Sensors"))
                         .font(.subheadline.weight(.semibold))
                     Spacer(minLength: 8)
                     AdaptiveCompactActionButton(
-                        title: meter.isAddingLAN ? "取消" : "添加地址",
+                        title: meter.isAddingLAN ? L10n.t("取消", "Cancel") : L10n.t("添加地址", "Add Address"),
                         disabled: meter.lanAddingBusy
                     ) {
                         meter.toggleAddingLAN()
@@ -2698,14 +2784,14 @@ struct Panel: View {
 
                 if meter.isAddingLAN {
                     HStack(spacing: 8) {
-                        TextField("例如 192.168.1.35", text: $meter.lanDraftAddress)
+                        TextField(L10n.t("例如 192.168.1.35", "e.g. 192.168.1.35"), text: $meter.lanDraftAddress)
                             .textFieldStyle(.roundedBorder)
                             .disabled(meter.lanAddingBusy)
                             .onSubmit {
                                 meter.submitLANAddress()
                             }
                         AdaptivePrimaryButton(
-                            title: "保存并刷新",
+                            title: L10n.t("保存并刷新", "Save & Refresh"),
                             loading: meter.lanAddingBusy,
                             compact: true
                         ) {
@@ -2761,14 +2847,14 @@ struct Panel: View {
                     Spacer(minLength: 6)
 
                     AdaptiveCompactActionButton(
-                        title: meter.isAddingCloud ? "取消" : "添加MQTT",
+                        title: meter.isAddingCloud ? L10n.t("取消", "Cancel") : L10n.t("添加MQTT", "Add MQTT"),
                         disabled: meter.cloudAddingBusy
                     ) {
                         meter.toggleAddingCloud()
                     }
                 }
 
-                Text("自动发现账号下的大金设备。")
+                Text(L10n.t("自动发现账号下的大金设备。", "Auto-discover Daikin sensors under your account."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -2793,7 +2879,7 @@ struct Panel: View {
                         usingDefault: $meter.cloudUsingDefaultUsername,
                         disabled: meter.cloudAddingBusy
                     )
-                    SecureField("MQTT 密码（仅本次运行有效）", text: $meter.cloudDraftPassword)
+                    SecureField(L10n.t("MQTT 密码（仅本次运行有效）", "MQTT Password (session only)"), text: $meter.cloudDraftPassword)
                         .textFieldStyle(.roundedBorder)
                         .disabled(meter.cloudAddingBusy)
                         .onSubmit {
@@ -2805,7 +2891,7 @@ struct Panel: View {
                             .foregroundStyle(.red)
                     }
                     AdaptivePrimaryButton(
-                        title: "保存并刷新",
+                        title: L10n.t("保存并刷新", "Save & Refresh"),
                         loading: meter.cloudAddingBusy
                     ) {
                         meter.submitCloudAccount()
@@ -2817,9 +2903,20 @@ struct Panel: View {
     }
 
     private var appearanceSettingsPane: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let _ = meter.language
+        return VStack(alignment: .leading, spacing: 12) {
+            if expanded {
+                HStack(spacing: 10) {
+                    Text(L10n.t("主题", "Theme"))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 8)
+                    ThemeSegmentedPicker(selection: $meter.windowTheme)
+                }
+                .zIndex(10)
+            }
+
             HStack(spacing: 10) {
-                Text("状态栏显示")
+                Text(L10n.t("状态栏显示", "Menu Bar Display"))
                     .font(.system(size: 13))
                 Spacer(minLength: 8)
                 LiquidGlassMenuDropdown(
@@ -2842,7 +2939,7 @@ struct Panel: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("状态栏窗口背景")
+                Text(L10n.t("状态栏窗口背景", "Popover Background"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 LiquidGlassSegmentedBar(
@@ -2856,26 +2953,30 @@ struct Panel: View {
                 .frame(height: 28)
             }
 
-            SettingsSwitchRow(title: "显示菜单栏图标", isOn: $meter.showMenuBarIcon)
+            SettingsSwitchRow(title: L10n.t("显示菜单栏图标", "Show Menu Bar Icon"), isOn: $meter.showMenuBarIcon)
+
+            SettingsSwitchRow(title: L10n.t("在程序坞显示图标", "Show Dock Icon"), isOn: $meter.showDockIcon)
 
             AppIconPickerRow(selection: $meter.appIcon)
 
             Divider().opacity(0.45)
 
             SettingsSwitchRow(
-                title: "启用刘海空气面板",
+                title: L10n.t("启用刘海空气面板", "Enable Notch Air Panel"),
                 isOn: $meter.notchEnabled,
                 disabled: NotchDisplay.screen == nil && !meter.notchEnabled
             )
             if NotchDisplay.screen == nil {
-                Text("需要带刘海的内建显示屏").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.t("需要带刘海的内建显示屏", "Requires a built-in MacBook notch display"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if meter.notchEnabled {
-                SettingsSwitchRow(title: "刘海面板投影", isOn: $meter.notchShadow)
+                SettingsSwitchRow(title: L10n.t("刘海面板投影", "Notch Panel Shadow"), isOn: $meter.notchShadow)
 
                 HStack(spacing: 10) {
-                    Text("刘海外观")
+                    Text(L10n.t("刘海外观", "Notch Style"))
                         .font(.system(size: 13))
                     Spacer(minLength: 8)
                     LiquidGlassMenuDropdown(
@@ -2900,25 +3001,26 @@ struct Panel: View {
                 if meter.notchStyle == .liquid {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("液态玻璃调节").font(.subheadline.weight(.medium))
+                            Text(L10n.t("液态玻璃调节", "Liquid Glass Tuning"))
+                                .font(.subheadline.weight(.medium))
                             Spacer()
-                            Button("恢复默认") { meter.resetLiquidGlassDefaults() }
+                            Button(L10n.t("恢复默认", "Reset")) { meter.resetLiquidGlassDefaults() }
                                 .buttonStyle(.link)
                                 .font(.caption)
                         }
                         if #available(macOS 14, *), !meter.refractionPermission {
-                            AdaptiveSecondaryButton(title: "授权屏幕录制以启用实时边缘折射…") {
+                            AdaptiveSecondaryButton(title: L10n.t("授权屏幕录制以启用实时边缘折射…", "Grant Screen Recording for Live Refraction…")) {
                                 meter.enableNotchRefraction()
                             }
-                            Text("授权后可实时采样并折射面板边缘画面；修改权限后请重启应用。")
+                            Text(L10n.t("授权后可实时采样并折射面板边缘画面；修改权限后请重启应用。", "Allows real-time edge sampling & refraction; relaunch after granting permission."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        LiquidSliderRow(title: "背景压暗", value: $meter.liquidDarkening,
+                        LiquidSliderRow(title: L10n.t("背景压暗", "Darkening"), value: $meter.liquidDarkening,
                                         defaultValue: Meter.defaultLiquidDarkening)
-                        LiquidSliderRow(title: "高斯模糊", value: $meter.liquidBlur,
+                        LiquidSliderRow(title: L10n.t("高斯模糊", "Gaussian Blur"), value: $meter.liquidBlur,
                                         defaultValue: Meter.defaultLiquidBlur)
-                        LiquidSliderRow(title: "顶部黑晕", value: $meter.liquidHalo,
+                        LiquidSliderRow(title: L10n.t("顶部黑晕", "Top Halo"), value: $meter.liquidHalo,
                                         defaultValue: Meter.defaultLiquidHalo)
                     }
                     .padding(.top, 2)
@@ -2928,30 +3030,53 @@ struct Panel: View {
     }
 
     private static let appVersion: String = {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.22"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.23"
     }()
     private static let githubRepoSlug = "W-H-Chen/daikin-air-notch"
     private static let githubRepoURL = URL(string: "https://github.com/W-H-Chen/daikin-air-notch")!
     private static let githubReleasesURL = URL(string: "https://github.com/W-H-Chen/daikin-air-notch/releases")!
-    private static let githubChangelogURL = URL(string: "https://github.com/W-H-Chen/daikin-air-notch/blob/main/CHANGELOG.md")!
 
     private var otherSettingsPane: some View {
+        let _ = meter.language
         let currentRefreshTitle = meter.customRefreshMode
-            ? "自定义"
+            ? L10n.t("自定义", "Custom")
             : refreshPresetLabel(meter.refreshInterval)
         let launchAtLoginBinding = Binding(
             get: { meter.launchAtLogin },
             set: { meter.setLaunchAtLogin($0) }
         )
         return VStack(alignment: .leading, spacing: 12) {
-            SettingsSwitchRow(title: "开机自启", isOn: launchAtLoginBinding)
+            HStack(spacing: 10) {
+                Text(L10n.t("语言", "Language"))
+                    .font(.system(size: 13))
+                Spacer(minLength: 8)
+                LiquidGlassMenuDropdown(
+                    title: meter.language.title,
+                    fontSize: 12.5,
+                    minWidth: 104
+                ) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Button {
+                            meter.language = lang
+                        } label: {
+                            if meter.language == lang {
+                                Label(lang.title, systemImage: "checkmark")
+                            } else {
+                                Text(lang.title)
+                            }
+                        }
+                    }
+                }
+            }
+
+            SettingsSwitchRow(title: L10n.t("开机自启", "Launch at Login"), isOn: launchAtLoginBinding)
 
             if meter.launchAtLoginRequiresApproval {
                 HStack(spacing: 6) {
-                    Text("请在「系统设置 → 登录项」中允许 Skylight")
+                    Text(L10n.t("请在「系统设置 → 登录项」中允许 Skylight", "Allow Skylight in System Settings → Login Items"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button("打开设置") {
+                    Button(L10n.t("打开设置", "Open Settings")) {
                         SMAppService.openSystemSettingsLoginItems()
                     }
                     .buttonStyle(.link)
@@ -2969,7 +3094,7 @@ struct Panel: View {
             Divider().opacity(0.45)
 
             HStack(spacing: 10) {
-                Text("读取时间")
+                Text(L10n.t("读取时间", "Polling Interval"))
                     .font(.system(size: 13))
                 LiquidGlassMenuDropdown(
                     title: currentRefreshTitle,
@@ -2992,16 +3117,17 @@ struct Panel: View {
                     Button {
                         meter.selectRefreshOption(customRefreshTag)
                     } label: {
+                        let customLabel = L10n.t("自定义", "Custom")
                         if meter.customRefreshMode {
-                            Label("自定义", systemImage: "checkmark")
+                            Label(customLabel, systemImage: "checkmark")
                         } else {
-                            Text("自定义")
+                            Text(customLabel)
                         }
                     }
                 }
 
                 if meter.customRefreshMode {
-                    TextField("数值", text: $meter.customRefreshText)
+                    TextField(L10n.t("数值", "Value"), text: $meter.customRefreshText)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 56)
                         .multilineTextAlignment(.trailing)
@@ -3026,15 +3152,20 @@ struct Panel: View {
                 }
             }
 
-            Text("采样数据将自动归档至本地数据库，支持 24h、7天、30天、6个月及全部周期历史曲线查询。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(L10n.t(
+                "采样数据将自动归档至本地数据库，支持 24h、7天、30天、6个月及全部周期历史曲线查询。",
+                "Readings are archived locally in SQLite with 24h, 7D, 30D, 6M, and All-time history charts."
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var aboutSettingsPane: some View {
+        let _ = meter.language
         let cardShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let modalTheme: AppTheme = expanded ? meter.windowTheme : .system
         return VStack(spacing: 0) {
             // Top header: icon + name + version + check updates
             HStack(alignment: .center, spacing: 11) {
@@ -3055,7 +3186,7 @@ struct Panel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Skylight")
                         .font(.system(size: expanded ? 15 : 14, weight: .semibold))
-                    Text("版本 v\(Self.appVersion)")
+                    Text(L10n.t("版本 v\(Self.appVersion)", "Version v\(Self.appVersion)"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -3063,7 +3194,7 @@ struct Panel: View {
 
                 Spacer(minLength: 8)
 
-                AboutOutlineButton(symbol: "arrow.clockwise", title: "检查更新") {
+                AboutOutlineButton(symbol: "arrow.clockwise", title: L10n.t("检查更新", "Check Updates")) {
                     NSWorkspace.shared.open(Self.githubReleasesURL)
                 }
             }
@@ -3074,7 +3205,7 @@ struct Panel: View {
 
             // Repository row
             HStack(spacing: 8) {
-                Text("GitHub 仓库")
+                Text(L10n.t("GitHub 仓库", "GitHub Repo"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 6)
@@ -3089,38 +3220,35 @@ struct Panel: View {
 
             Divider().opacity(0.45)
 
-            // Quick links row
+            // Quick links row (Changelog local modal + Releases + Sponsor QR modal)
             HStack(spacing: 7) {
-                AboutOutlineButton(symbol: "globe", title: "项目主页") {
-                    NSWorkspace.shared.open(Self.githubRepoURL)
+                AboutOutlineButton(symbol: "doc.text", title: L10n.t("更新日志", "Changelog")) {
+                    AboutModalController.shared.showChangelog(theme: modalTheme)
                 }
-                AboutOutlineButton(symbol: "doc.text", title: "更新日志") {
-                    NSWorkspace.shared.open(Self.githubChangelogURL)
-                }
-                AboutOutlineButton(symbol: "tag", title: "发布版本") {
+                AboutOutlineButton(symbol: "tag", title: L10n.t("发布版本", "Releases")) {
                     NSWorkspace.shared.open(Self.githubReleasesURL)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 6)
+                AboutOutlineButton(symbol: "hand.thumbsup", title: L10n.t("鼓励一下", "Support")) {
+                    AboutModalController.shared.showSponsor(theme: modalTheme)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
 
-            // Warm Star banner (CC Switch style)
+            // Warm Star banner (sharp top corners, no leading orange star)
             if !meter.hideStarBanner {
                 Divider().opacity(0.35)
                 Group {
                     if expanded {
                         HStack(spacing: 8) {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.orange)
-                            Text("如果 Skylight 帮到了你，欢迎在 GitHub 点个 Star")
+                            Text(L10n.t("如果 Skylight 帮到了你，欢迎在 GitHub 点个 Star", "If Skylight helps you, please give it a Star on GitHub"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.primary.opacity(0.85))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.88)
                             Spacer(minLength: 6)
-                            AboutOutlineButton(symbol: "star", title: "去点 Star") {
+                            AboutOutlineButton(symbol: "star", title: L10n.t("去点 Star", "Star")) {
                                 NSWorkspace.shared.open(Self.githubRepoURL)
                             }
                             Button {
@@ -3135,16 +3263,12 @@ struct Panel: View {
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .help("关闭提示")
+                            .help(L10n.t("关闭提示", "Dismiss"))
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Color.orange)
-                                    .padding(.top, 1.5)
-                                Text("如果 Skylight 帮到了你，欢迎在 GitHub 点个 Star")
+                                Text(L10n.t("如果 Skylight 帮到了你，欢迎在 GitHub 点个 Star", "If Skylight helps you, please give it a Star on GitHub"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.primary.opacity(0.85))
                                     .fixedSize(horizontal: false, vertical: true)
@@ -3161,9 +3285,9 @@ struct Panel: View {
                                         .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
-                                .help("关闭提示")
+                                .help(L10n.t("关闭提示", "Dismiss"))
                             }
-                            AboutOutlineButton(symbol: "star", title: "去点 Star") {
+                            AboutOutlineButton(symbol: "star", title: L10n.t("去点 Star", "Star")) {
                                 NSWorkspace.shared.open(Self.githubRepoURL)
                             }
                         }
@@ -3171,7 +3295,11 @@ struct Panel: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.orange.opacity(0.10))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    ExactRectangleShape()
+                        .fill(Color.orange.opacity(0.10))
+                )
             }
         }
         .background(Color.primary.opacity(0.025), in: cardShape)
@@ -3288,6 +3416,8 @@ final class MainWindow: NSObject, ObservableObject, NSToolbarDelegate, NSWindowD
     private let chrome = WindowChromeMetrics()
     private var segmentedControl: NSSegmentedControl?
     private var modeCancellable: AnyCancellable?
+    private var themeCancellable: AnyCancellable?
+    private var languageCancellable: AnyCancellable?
     private var savedDashboardSize = NSSize(width: 900, height: 660)
     private var measuredPanelHeight: CGFloat = 0
     private var isProgrammaticResize = false
@@ -3346,6 +3476,7 @@ final class MainWindow: NSObject, ObservableObject, NSToolbarDelegate, NSWindowD
             window.addTitlebarAccessoryViewController(trailingAccessory)
 
             window.contentView = host
+            window.appearance = meter.windowTheme.nsAppearance
             updateSizeConstraints(for: window, isEditing: meter.editing)
             window.isReleasedWhenClosed = false
             window.center()
@@ -3359,7 +3490,25 @@ final class MainWindow: NSObject, ObservableObject, NSToolbarDelegate, NSWindowD
             .sink { [weak self] isEditing, _ in
                 self?.syncToolbarAndWindow(isEditing: isEditing)
             }
+
+            themeCancellable = meter.$windowTheme
+                .removeDuplicates()
+                .receive(on: RunLoop.main)
+                .sink { [weak self] theme in
+                    self?.controller?.window?.appearance = theme.nsAppearance
+                }
+
+            languageCancellable = meter.$language
+                .removeDuplicates()
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    self?.segmentedControl?.setLabel(L10n.t("空气数据", "Air Data"), forSegment: 0)
+                    self?.segmentedControl?.setLabel(L10n.t("设置", "Settings"), forSegment: 1)
+                }
         } else {
+            controller?.window?.appearance = meter.windowTheme.nsAppearance
+            segmentedControl?.setLabel(L10n.t("空气数据", "Air Data"), forSegment: 0)
+            segmentedControl?.setLabel(L10n.t("设置", "Settings"), forSegment: 1)
             segmentedControl?.selectedSegment = meter.editing ? 1 : 0
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -3512,7 +3661,7 @@ final class MainWindow: NSObject, ObservableObject, NSToolbarDelegate, NSWindowD
         }
         guard itemIdentifier == Self.modeItemID else { return nil }
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-        let seg = NSSegmentedControl(labels: ["空气数据", "设置"], trackingMode: .selectOne,
+        let seg = NSSegmentedControl(labels: [L10n.t("空气数据", "Air Data"), L10n.t("设置", "Settings")], trackingMode: .selectOne,
                                      target: self, action: #selector(modeSegmentChanged(_:)))
         seg.controlSize = .large
         seg.segmentDistribution = .fillEqually
@@ -3545,6 +3694,7 @@ final class MainWindow: NSObject, ObservableObject, NSToolbarDelegate, NSWindowD
         _meter = StateObject(wrappedValue: meter)
         _notch = StateObject(wrappedValue: notch)
         Task { @MainActor in
+            meter.applyDockIconPolicy(keepWindowFocus: false)
             meter.appIcon.applyToApplication(persistBundleIcon: false)
             notch.connect(meter)
         }
@@ -3636,7 +3786,7 @@ private struct MetricDetail: View {
     @StateObject private var options = DetailOptions()
 
     private var index: Int { target.metric }
-    private var title: String { index == 0 ? "二氧化碳 CO₂" : titles[index] }
+    private var title: String { index == 0 ? L10n.t("二氧化碳 CO₂", "Carbon Dioxide CO₂") : titles[index] }
     private var display: DeviceDisplay { meter.devices[target.device] ?? DeviceDisplay(name: "") }
 
     private var accentColor: Color {
@@ -3684,7 +3834,7 @@ private struct MetricDetail: View {
             if points.isEmpty {
                 VStack(spacing: 7) {
                     Image(systemName: "chart.xyaxis.line").font(.title2)
-                    Text("暂无记录")
+                    Text(L10n.t("暂无记录", "No history"))
                 }
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 240)
@@ -3728,10 +3878,10 @@ private struct MetricDetail: View {
         let count = max(1, points.reduce(0) { $0 + $1.count })
         let average = points.reduce(0.0) { $0 + $1.average * Double($1.count) } / Double(count)
         return HStack {
-            statistic("最低", points.map(\.minimum).min().map(format) ?? "—")
-            statistic("平均", format(average))
-            statistic("最高", points.map(\.maximum).max().map(format) ?? "—")
-            statistic("采样数", String(points.reduce(0) { $0 + $1.count }))
+            statistic(L10n.t("最低", "Min"), points.map(\.minimum).min().map(format) ?? "—")
+            statistic(L10n.t("平均", "Avg"), format(average))
+            statistic(L10n.t("最高", "Max"), points.map(\.maximum).max().map(format) ?? "—")
+            statistic(L10n.t("采样数", "Samples"), String(points.reduce(0) { $0 + $1.count }))
         }
     }
 

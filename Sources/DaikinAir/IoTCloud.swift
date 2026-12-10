@@ -18,15 +18,15 @@ enum CloudNode: String, Codable, CaseIterable, Identifiable, Hashable {
 
     var shortTitle: String {
         switch self {
-        case .china: return "中国节点"
-        case .us: return "美国节点"
+        case .china: return L10n.t("中国节点", "China Node")
+        case .us: return L10n.t("美国节点", "US Node")
         }
     }
 
     var badgeTitle: String {
         switch self {
-        case .china: return "中国"
-        case .us: return "美国"
+        case .china: return L10n.t("中国", "CN")
+        case .us: return L10n.t("美国", "US")
         }
     }
 
@@ -99,10 +99,10 @@ enum CloudFailure: Error {
 
     var label: String {
         switch self {
-        case .timeout: return "IoTCloud · 等待读数超时"
-        case .credentials: return "IoTCloud · 请检查 MQTT 账号和密码"
-        case .subscription: return "IoTCloud · 无权发现设备，请检查账号权限"
-        case .malformed: return "IoTCloud · 无法读取设备数据"
+        case .timeout: return L10n.t("IoTCloud · 等待读数超时", "IoTCloud · Reading timed out")
+        case .credentials: return L10n.t("IoTCloud · 请检查 MQTT 账号和密码", "IoTCloud · Check MQTT username & password")
+        case .subscription: return L10n.t("IoTCloud · 无权发现设备，请检查账号权限", "IoTCloud · Permission denied for discovery")
+        case .malformed: return L10n.t("IoTCloud · 无法读取设备数据", "IoTCloud · Invalid device payload")
         }
     }
 }
